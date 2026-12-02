@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+"""MCP reconstruction: H4DAQ digitizer waveforms -> MCP time in the TOFHIR time frame, per TOFHIR chain entry.
+
+Steps (one function each, reusable):
+1. waveforms   : for every H4DAQ event, MCP amplitude and CFD time (mcp_pulse) and the rising edges of the
+                 digitized clock (clock_edges). delta = t_CFD - reference clock edge (clock_phase).
+2. matching    : H4DAQ spill N <-> TOFHIR reco file N_e.root. The ch192 trigger times (TOFHIR, ps) and the
+                 H4DAQ event times (us) are aligned with a linear time map, refined iteratively; nearest
+                 neighbour within --match-window. The trigger spacing (~1 ms) is >> the residual (~30 us).
+3. time frame  : TOFHIR measures t192 with ns jitter but the clock is common, so t192 fixes the clock cycle
+                 and delta gives the time inside it:
+                     u = (t192 - delta) mod T,  c = circular mean of u (one per run),
+                     t_mcp = t192 - c - wrap(u - c)     (wrap to [-T/2, T/2))
+                 i.e. t_mcp = clock edge chosen by t192 + delta, up to the run constant c. Valid while the
+                 t192 jitter is << T/2 (checked: the u distribution is printed and plotted).
+
+The chain entry numbering is the one of preliminary_selection.py (same build_chain), so the output joins
+to its npz files on 'entry'. Output: <npz>/<label>/mcp/mcp_hits.npz, plots in <plotdir>/<label>/.
+
+    python3 mcp_reco.py --cfg cfg/run4281.cfg
+"""
+import argparse
+import os
+import shutil
+from pathlib import Path
+
+import numpy as np
+
+import preliminary_selection as ps
+
+H4DAQ = '/eos/cms/store/group/dpg_mtd/comm_mtd/TB/MTDTB_H8_Sep2025/H4DAQ/dataTree'
+NPZ = '/eos/home-c/cquarant/TB_Sept2025_Studies4DN/tofhir_reco_skimmed_mcp'   # preliminary_selection output
+PLOTDIR = '/eos/home-c/cquarant/www/studies_triangulation/mcp'
+CH192 = 192
+PERIOD = 6250.          # TOFHIR clock period [ps]
+NSAMP, NCH = 1024, 9    # V1742 group 0: ch0-7 + TR0, 1024 samples each
+BAD_SPILLS = {(4307, 2)}   # (run, spill): H4DAQ dataTree file truncated, cannot be deleted on EOS
+N_WF = 30               # good-pulse waveforms kept per spill, for the plots
+
+# ----------------------------------------------------------------------------- 1. waveforms
+
+def clock_levels(w):
+    """(30%, mid, 70%) levels of the clock waveform."""
+    lo, hi = w.min(), w.max()
+    return lo + 0.3 * (hi - lo), 0.5 * (lo + hi), lo + 0.7 * (hi - lo)
+
+
+def clock_edge_samples(w, i, a, b):
+    """Samples between the levels a and b on the edge that crosses the mid level after sample i."""
+    s = np.arange(max(i - 4, 0), min(i + 6, len(w)))
+    return s[(w[s] > a) & (w[s] < b)]
+
+
+def clock_edges(w, dt):
+    """Rising-edge times [ns] at mid amplitude: linear fit of the edge samples between 30% and 70%."""
+    a, mid, b = clock_levels(w)
+    out = []
+    for i in np.nonzero((w[:-1] < mid) & (w[1:] >= mid))[0]:
+        s = clock_edge_samples(w, i, a, b)
+        if len(s) >= 2:
+            p = np.polyfit(s, w[s], 1)
+            out.append((mid - p[1]) / p[0] * dt)
+        else:
+            out.append((i + (mid - w[i]) / (w[i + 1] - w[i])) * dt)
+    return np.array(out)
+
+
+def leading_edge(v, i, amp):
+    """(first sample above 20% going back from the maximum i, samples between 20% and 80%) of a positive pulse v."""
+    j = i
+    while j > 0 and v[j - 1] > 0.2 * amp:
+        j -= 1
+    s = np.arange(max(j - 1, 0), i + 1)
+    return j, s[(v[s] > 0.2 * amp) & (v[s] < 0.8 * amp)]
+
+
+def mcp_pulse(w, dt, frac):
+    """Negative pulse: (amplitude, CFD time [ns], sample of the minimum, baseline rms).
+    Baseline = median of the 200 samples ending 30 samples before the minimum (after it if too early).
+    CFD time = linear fit of the leading-edge samples between 20% and 80% of the amplitude, at frac."""
+    i = int(np.argmin(w))
+    bs = w[max(i - 230, 0):i - 30] if i > 60 else w[i + 100:i + 300]
+    base = np.median(bs)
+    amp = base - w[i]
+    v = base - w
+    j, s = leading_edge(v, i, amp)
+    if len(s) >= 2:
+        p = np.polyfit(s, v[s], 1)
+        t = (frac * amp - p[1]) / p[0] * dt
+    elif j > 0:
+        t = (j - 1 + (frac * amp - v[j - 1]) / (v[j] - v[j - 1])) * dt
+    else:
+        t = np.nan
+    return amp, t, i, np.std(bs)
+
+
+def analyze_waveforms(fname, mcp_ch, clock_ch, dt, frac, min_amp, wmin_sat, edge='previous'):
+    """Per H4DAQ event of one spill: event time [us], amp, t_cfd [ns], delta [ns], min sample, noise, period [ns].
+    Also the MCP and clock waveforms of the first N_WF good pulses, for the plots: array (n, 2, NSAMP)."""
+    import uproot
+    a = uproot.open(fname + ':H4tree').arrays(['evtNumber', 'evtTime', 'digiChannel', 'digiSampleValue'], library='np')
+    n = len(a['evtTime'])
+    out = {k: np.full(n, np.nan) for k in ('amp', 't_cfd', 'delta', 'wmin', 'noise', 'clk_period')}
+    out['evtTime'] = np.array([x[0] for x in a['evtTime']], np.int64)
+    out['evtNumber'] = a['evtNumber'].astype(np.int64)
+    layout = np.repeat(np.arange(NCH), NSAMP)
+    wf = []
+    for k in range(n):
+        if not np.array_equal(a['digiChannel'][k], layout):
+            raise RuntimeError(f'{fname} event {k}: unexpected digitizer layout (expected {NCH}x{NSAMP})')
+        W = a['digiSampleValue'][k].reshape(NCH, NSAMP)
+        m = W[mcp_ch]
+        quick = np.median(m[:100]) - m.min()
+        out['wmin'][k] = m.min()
+        if quick < min_amp:          # no MCP pulse: amplitude only
+            out['amp'][k] = quick
+            continue
+        amp, t, _, noise = mcp_pulse(m, dt, frac)
+        e = clock_edges(W[clock_ch], dt)
+        out['amp'][k], out['t_cfd'][k], out['noise'][k] = amp, t, noise
+        out['clk_period'][k] = np.diff(e).mean() if len(e) > 2 else np.nan
+        out['delta'][k] = clock_phase(t, e, edge)
+        if len(wf) < N_WF and good_pulse({c: out[c][k] for c in ('amp', 'wmin', 't_cfd', 'delta')}, min_amp, wmin_sat):
+            wf.append(W[[mcp_ch, clock_ch]])
+    return out, wf
+
+
+def clock_phase(t, e, edge):
+    """delta = t - reference clock edge [ns]. 'previous': last edge before t, delta in [0, T).
+    'nearest': closest edge, delta in [-T/2, T/2) (shorter distance on the DRS4 time base, which is not
+    calibrated). Both are used modulo T afterwards, so they define the same clock cycle."""
+    if edge == 'previous':
+        before = e[e <= t]
+        return t - before.max() if len(before) else np.nan
+    return t - e[np.argmin(np.abs(e - t))] if len(e) else np.nan
+
+# ----------------------------------------------------------------------------- 2. matching
+
+def match_times(x_us, y_ps, window_us, n_start=10, iters=3):
+    """Align H4DAQ times x [us] with TOFHIR trigger times y [ps] of one spill.
+    Returns (index into y for each x, or -1; residual [us]). The start offset is chosen among the first
+    n_start H4DAQ events (TOFHIR can miss triggers) as the one with most matches."""
+    x = (x_us - x_us[0]).astype(float)
+    y = (y_ps - y_ps[0]).astype(float) / 1e6
+    best = None
+    for k in range(min(n_start, len(x))):
+        a, b = -x[k], 1.0
+        for _ in range(iters):
+            p = a + b * x
+            j = np.clip(np.searchsorted(y, p), 1, len(y) - 1)
+            j = np.where(np.abs(y[j - 1] - p) < np.abs(y[j] - p), j - 1, j)
+            r = y[j] - p
+            m = np.abs(r) < window_us
+            if m.sum() < 10:
+                break
+            b, a = np.polyfit(x[m], y[j][m], 1)
+        if best is None or m.sum() > best[0]:
+            best = (m.sum(), j, r, m)
+    _, j, r, m = best
+    idx = np.where(m, j, -1)
+    # one TOFHIR trigger for at most one H4DAQ event: keep the closest
+    for v in np.unique(idx[idx >= 0]):
+        dup = np.nonzero(idx == v)[0]
+        if len(dup) > 1:
+            idx[dup[np.argsort(np.abs(r[dup]))[1:]]] = -1
+    return idx, r
+
+# ----------------------------------------------------------------------------- 3. time frame
+
+def wrap(x, period=PERIOD):
+    return np.mod(x + period / 2, period) - period / 2
+
+
+def phase_constant(t192, delta_ps, period=PERIOD):
+    """Circular mean c of u = (t192 - delta) mod T, and the wrapped residuals u - c."""
+    u = np.mod(t192 - delta_ps, period)
+    c = np.angle(np.mean(np.exp(2j * np.pi * u / period))) * period / (2 * np.pi)
+    return c, wrap(u - c, period)
+
+
+def mcp_time(t192, delta_ps, c, period=PERIOD):
+    """MCP time in the TOFHIR frame [ps, float relative to t192]: returns t_mcp - t192 (int64-safe offset)."""
+    return -c - wrap(np.mod(t192 - delta_ps, period) - c, period)
+
+# ----------------------------------------------------------------------------- driver
+
+def tofhir_triggers(fname, start):
+    """(chain entry, t192 [ps]) of the entries of one reco file with a ch192 hit, time-ordered."""
+    import uproot
+    t = uproot.open(fname + ':data').arrays(['channelIdx', 'time'], library='np')
+    ci = np.stack(t['channelIdx'])[:, CH192]
+    ev = np.nonzero(ci >= 0)[0]
+    t192 = np.array([t['time'][i][ci[i]] for i in ev], np.int64)
+    o = np.argsort(t192)
+    return start + ev[o], t192[o]
+
+
+def process(a, ROOT):
+    cfg = ps.read_cfg(a.cfg)
+    runs = ps.parse_runs(cfg['runs'])
+    label = ps.run_label(runs, cfg)
+    chain, (starts, owners) = ps.build_chain(ROOT, a.reco, runs, a.vov)
+    sig = ps.chain_signature(chain, starts)
+    files = [f.GetTitle() for f in chain.GetListOfFiles()]
+    cols = {k: [] for k in ('entry', 'run', 'spill', 'evtNumber', 't192', 'match_res_us',
+                            'amp', 't_cfd', 'delta', 'wmin', 'noise', 'clk_period')}
+    stats, waves = [], []
+    for f, start, run in zip(files, starts, owners):
+        spill = int(Path(f).name.split('_')[0])
+        if (int(run), spill) in BAD_SPILLS:
+            print(f'[WARN] run {run} spill {spill}: in BAD_SPILLS, skipped')
+            continue
+        h4 = Path(a.h4daq) / str(run) / f'{spill:04d}.root'
+        if not h4.is_file():
+            print(f'[WARN] run {run} spill {spill}: no H4DAQ file {h4}, skipped')
+            continue
+        entry, t192 = tofhir_triggers(f, start)
+        if len(t192) < 10 or h4.stat().st_size == 0:
+            print(f'[WARN] run {run} spill {spill}: {len(t192)} ch192 triggers, H4DAQ file of {h4.stat().st_size} bytes, skipped')
+            continue
+        w, wf = analyze_waveforms(str(h4), a.mcp_ch, a.clock_ch, a.dt, a.cfd, a.min_amp, a.wmin_sat, a.clock_edge)
+        if len(w['evtTime']) < 10:
+            print(f'[WARN] run {run} spill {spill}: {len(w["evtTime"])} H4DAQ events, skipped')
+            continue
+        waves += wf
+        idx, res = match_times(w['evtTime'], t192, a.match_window)
+        m = idx >= 0
+        if not m.any():
+            print(f'[WARN] run {run} spill {spill}: no match, skipped')
+            continue
+        stats.append((run, spill, len(t192), len(idx), int(m.sum())))
+        print(f'run {run} spill {spill:3d}: ch192 {len(t192)}, H4DAQ {len(idx)}, matched {m.sum()} '
+              f'({m.sum() / max(len(t192), 1):.1%} of ch192), residual rms {res[m].std():.1f} us')
+        cols['entry'].append(entry[idx[m]]); cols['t192'].append(t192[idx[m]])
+        cols['run'].append(np.full(m.sum(), run)); cols['spill'].append(np.full(m.sum(), spill))
+        cols['match_res_us'].append(res[m])
+        for k in ('evtNumber', 'amp', 't_cfd', 'delta', 'wmin', 'noise', 'clk_period'):
+            cols[k].append(w[k][m])
+    if not stats:
+        raise SystemExit('[ERROR] no spill matched')
+    o = {k: np.concatenate(v) for k, v in cols.items()}
+    order = np.argsort(o['entry'])
+    o = {k: v[order] for k, v in o.items()}
+    good = good_pulse(o, a.min_amp, a.wmin_sat)
+    c, r = phase_constant(o['t192'][good], 1e3 * o['delta'][good])
+    o['t_mcp_minus_t192'] = np.full(len(o['entry']), np.nan)
+    o['t_mcp_minus_t192'][good] = mcp_time(o['t192'][good], 1e3 * o['delta'][good], c)
+    o['good'] = good
+    se = 0.5 * np.diff(np.percentile(r, [15.865, 84.135]))[0]
+    print(f'{label}: {len(o["entry"])} matched triggers, {good.sum()} with a good MCP pulse; '
+          f'phase constant c = {c:.0f} ps, t192 jitter (68% half-width) {se:.0f} ps, '
+          f'|u-c| > {PERIOD / 4:.0f} ps: {np.mean(np.abs(r) > PERIOD / 4):.2%}')
+    out = Path(a.output) / label / 'mcp'
+    out.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(out / a.name, **o, phase_c=c, runs=runs, chain_sig=sig, period=PERIOD,
+                        settings=str(vars(a)), spill_stats=np.array(stats))
+    print(f'written {out / a.name}')
+    plot(o, r, c, stats, Path(a.plotdir) / label)
+    plot_waveforms(o, np.array(waves[::len(waves) // 2000 + 1]), a, Path(a.plotdir) / label)
+
+
+def good_pulse(o, min_amp, wmin_sat):
+    """MCP pulse above threshold, not saturated, with a CFD time and a clock phase."""
+    return (o['amp'] > min_amp) & (o['wmin'] > wmin_sat) & np.isfinite(o['t_cfd']) & np.isfinite(o['delta'])
+
+# ----------------------------------------------------------------------------- plots
+
+def plot(o, r, c, stats, pdir):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    pdir.mkdir(parents=True, exist_ok=True)
+    if Path(ps.INDEX_PHP).is_file():
+        shutil.copy(ps.INDEX_PHP, pdir / 'index.php')
+    g = o['good']
+    fig, ax = plt.subplots(2, 3, figsize=(16, 9))
+    ax[0, 0].hist(o['amp'], bins=200, range=(0, 4000), histtype='step')
+    ax[0, 0].set_yscale('log'); ax[0, 0].set_title('MCP amplitude (all matched triggers)'); ax[0, 0].set_xlabel('ADC')
+    ax[0, 1].hist(o['t_cfd'][g], bins=200, histtype='step'); ax[0, 1].set_title('MCP CFD time in the window'); ax[0, 1].set_xlabel('ns')
+    ax[0, 2].hist(o['delta'][g], bins=100, range=(-3.5, 6.5), histtype='step')
+    ax[0, 2].set_title('delta = t_CFD - reference clock edge'); ax[0, 2].set_xlabel('ns')
+    ax[1, 0].hist(np.mod(o['t192'][g] - 1e3 * o['delta'][g], PERIOD) / 1e3, bins=125, range=(0, 6.25), histtype='step', label='(t192 - delta) mod T')
+    ax[1, 0].hist(np.mod(o['t192'][g], PERIOD) / 1e3, bins=125, range=(0, 6.25), histtype='step', label='t192 mod T')
+    ax[1, 0].axvline(np.mod(c, PERIOD) / 1e3, color='k', ls='--'); ax[1, 0].legend(fontsize=8)
+    ax[1, 0].set_title('clock phase check (peak = common clock, correct match)'); ax[1, 0].set_xlabel('ns')
+    ax[1, 1].hist(o['match_res_us'], bins=100, histtype='step'); ax[1, 1].set_title('H4DAQ-TOFHIR match residual'); ax[1, 1].set_xlabel('us')
+    st = np.array(stats)
+    x = np.arange(len(st))
+    ax[1, 2].plot(x, st[:, 4] / st[:, 2], 'o', ms=3, label='matched / ch192')
+    ax[1, 2].plot(x, st[:, 4] / st[:, 3], 's', ms=3, label='matched / H4DAQ')
+    ax[1, 2].set_ylim(0.9, 1.005); ax[1, 2].legend(fontsize=8); ax[1, 2].set_xlabel('spill'); ax[1, 2].set_title('matching efficiency')
+    fig.tight_layout(); fig.savefig(pdir / 'mcp_reco.png', dpi=100); plt.close(fig)
+    # phase constant per spill: must be stable
+    fig, ax = plt.subplots(1, 2, figsize=(12, 4.5))
+    key = 1000 * o['run'] + o['spill']
+    ks = np.unique(key[g])
+    sp = np.arange(len(ks))
+    cs = [phase_constant(o['t192'][g & (key == s)], 1e3 * o['delta'][g & (key == s)])[0] for s in ks]
+    ax[0].plot(sp, wrap(np.array(cs) - c), 'o', ms=3); ax[0].set_xlabel('spill, all runs in sequence'); ax[0].set_ylabel('c(spill) - c [ps]')
+    ax[0].set_title('phase constant per spill')
+    ax[1].hist(r, bins=125, range=(-PERIOD / 2, PERIOD / 2), histtype='step'); ax[1].set_xlabel('u - c [ps]')
+    ax[1].set_title('t192 jitter w.r.t. the MCP (must be << T/2)')
+    fig.tight_layout(); fig.savefig(pdir / 'mcp_phase.png', dpi=100); plt.close(fig)
+    print(f'plots in {pdir}')
+
+
+def plot_waveforms(o, waves, a, pdir):
+    """Typical MCP signal (mcp_signal.png) and how the fine time is obtained (mcp_fine_time.png, mcp_clock.png)."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import LogNorm
+    dt, grid = a.dt, np.arange(-4, 8.001, 0.05)
+    P = []                                              # (amp, t_cfd, pulse, clock, edges, delta)
+    for mcp, clk in waves.astype(float):
+        amp, t, i, _ = mcp_pulse(mcp, dt, a.cfd)
+        e = clock_edges(clk, dt)
+        P.append((amp, t, mcp[i] + amp - mcp, clk, e, clock_phase(t, e, a.clock_edge)))
+    x = np.arange(NSAMP) * dt
+    amps = np.array([p[0] for p in P])
+    ali = np.array([np.interp(grid, x - p[1], p[2]) for p in P])     # aligned on t_CFD
+    norm = ali / amps[:, None]
+    ref = int(np.argsort(amps)[len(amps) // 2])                      # example event: median amplitude
+
+    # typical signal
+    fig, ax = plt.subplots(2, 2, figsize=(14, 10))
+    for p in P[:: max(len(P) // 40, 1)]:
+        ax[0, 0].plot(x - p[1], p[2], lw=0.6, alpha=0.6)
+    ax[0, 0].set(xlim=(-4, 8), title='MCP pulses, baseline subtracted and inverted (40 examples)', xlabel='t - t_CFD [ns]', ylabel='ADC')
+    tt = np.broadcast_to(grid, norm.shape)
+    h = ax[0, 1].hist2d(tt.ravel(), norm.ravel(), bins=(len(grid) - 1, 120), range=((-4, 8), (-0.3, 1.2)), norm=LogNorm(), cmap='Blues')
+    fig.colorbar(h[3], ax=ax[0, 1])
+    ax[0, 1].plot(grid, np.median(norm, axis=0), color='#d62728', lw=1.5, label='median pulse')
+    ax[0, 1].legend(); ax[0, 1].set(title=f'{len(P)} pulses normalised to their amplitude', xlabel='t - t_CFD [ns]', ylabel='pulse / amplitude')
+    q = np.unique(np.percentile(amps, [0, 25, 50, 75, 100]))
+    for lo, hi in zip(q[:-1], q[1:]):
+        m = (amps >= lo) & (amps <= hi)
+        ax[1, 0].plot(grid, np.median(norm[m], axis=0), label=f'{lo:.0f}-{hi:.0f} ADC')
+    ax[1, 0].set(xlim=(-2, 3), title='Median pulse per amplitude quartile', xlabel='t - t_CFD [ns]', ylabel='pulse / amplitude')
+    ax[1, 0].legend()
+    b, sat = np.linspace(0, 4000, 201), o['wmin'] <= a.wmin_sat
+    for m, l, col in ((~sat & (o['amp'] <= a.min_amp), f'amplitude <= {a.min_amp:g} ADC', '#999999'),
+                      (o['good'], 'good pulses', '#1f77b4'), (sat, f'saturated (minimum <= {a.wmin_sat:g} ADC)', '#d62728')):
+        ax[1, 1].hist(o['amp'][m], bins=b, histtype='stepfilled', alpha=0.6, label=f'{l}: {m.sum()}', color=col)
+    ax[1, 1].axvline(a.min_amp, color='k', ls='--'); ax[1, 1].set_yscale('log'); ax[1, 1].legend()
+    ax[1, 1].set(title='MCP amplitude, all matched triggers', xlabel='ADC', ylabel='triggers')
+    fig.tight_layout(); fig.savefig(pdir / 'mcp_signal.png', dpi=100); plt.close(fig)
+
+    # fine time, step by step, on the example event
+    amp, t, v, clk, e, delta = P[ref]
+    i = int(np.argmax(v)); s = leading_edge(v, i, amp)[1]
+    edge = t - delta
+    fig, ax = plt.subplots(2, 2, figsize=(14, 10))
+    ax[0, 0].plot(x, v / amp, label='MCP / amplitude'); ax[0, 0].plot(x, (clk - clk.min()) / np.ptp(clk) - 1.3, label='clock (shifted)')
+    ax[0, 0].axvline(t, color='k', ls='--', lw=0.8); ax[0, 0].axvspan(x[max(i - 230, 0)], x[max(i - 30, 0)], color='#2ca02c', alpha=0.1, label='baseline samples')
+    ax[0, 0].legend(loc='upper left', fontsize=8); ax[0, 0].set(title=f'Example event (amplitude {amp:.0f} ADC): full window', xlabel='ns')
+    z = slice(max(i - 15, 0), i + 15)
+    ax[0, 1].plot(x[z], v[z], 'o-', ms=4, color='#1f77b4', label='MCP samples')
+    for f, l in ((0.2, '20%'), (0.8, '80%'), (a.cfd, f'CFD {a.cfd:.0%}')):
+        ax[0, 1].axhline(f * amp, color='#d62728' if l.startswith('CFD') else '#999999', ls='--', lw=1, label=l)
+    if len(s) >= 2:
+        c = np.polyfit(s, v[s], 1)
+        xf = np.array([s[0] - 1, s[-1] + 1])
+        ax[0, 1].plot(x[s], v[s], 'o', color='#ff7f0e', ms=7, label='fit samples')
+        ax[0, 1].plot(xf * dt, np.polyval(c, xf), color='#ff7f0e')
+    ax[0, 1].axvline(t, color='k', lw=1, label=f't_CFD = {t:.3f} ns')
+    ax[0, 1].legend(fontsize=8); ax[0, 1].set(title='1. MCP: linear fit of the leading edge', xlabel='ns', ylabel='ADC')
+    lo, mid, hi = clock_levels(clk)
+    k = int(edge / dt); z = slice(max(k - 12, 0), k + 13)
+    ax[1, 0].plot(x[z], clk[z], 'o-', ms=4, color='#1f77b4', label='clock samples')
+    for y, l in ((lo, '30%'), (hi, '70%'), (mid, 'mid level')):
+        ax[1, 0].axhline(y, color='#d62728' if l.startswith('mid') else '#999999', ls='--', lw=1, label=l)
+    s = clock_edge_samples(clk, k, lo, hi)
+    if len(s) >= 2:
+        c = np.polyfit(s, clk[s], 1)
+        xf = np.array([s[0] - 1, s[-1] + 1])
+        ax[1, 0].plot(x[s], clk[s], 'o', color='#ff7f0e', ms=7, label='fit samples')
+        ax[1, 0].plot(xf * dt, np.polyval(c, xf), color='#ff7f0e')
+    ax[1, 0].axvline(edge, color='k', lw=1, label=f'edge = {edge:.3f} ns')
+    ax[1, 0].legend(fontsize=8); ax[1, 0].set(title='2. Clock: linear fit of the rising edge', xlabel='ns', ylabel='ADC')
+    ax[1, 1].plot(x, v / amp, label='MCP / amplitude'); ax[1, 1].plot(x, (clk - clk.min()) / np.ptp(clk) - 1.3, label='clock (shifted)')
+    for t_e in e:
+        ax[1, 1].axvline(t_e, color='#999999', lw=0.6)
+    ax[1, 1].plot([edge] * 2, [-1.4, 1.1], color='k'); ax[1, 1].plot([t] * 2, [-1.4, 1.1], color='k')
+    ax[1, 1].annotate('', (t, 1.05), (edge, 1.05), arrowprops=dict(arrowstyle='<->', color='#d62728', lw=1.5))
+    ax[1, 1].text(max(t, edge) + 0.4, 1.02, f'delta = {1e3 * delta:.0f} ps', color='#d62728')
+    ax[1, 1].set(xlim=(t - 12, t + 12), title=f"3. delta = t_CFD - clock edge ('{a.clock_edge}'); grey: all rising edges", xlabel='ns')
+    ax[1, 1].legend(loc='upper left', fontsize=8)
+    fig.tight_layout(); fig.savefig(pdir / 'mcp_fine_time.png', dpi=100); plt.close(fig)
+
+    # clock
+    fig, ax = plt.subplots(1, 3, figsize=(18, 5))
+    g = o['good']
+    clk_n = np.concatenate([(p[3] - p[3].min()) / np.ptp(p[3]) for p in P])
+    near = np.concatenate([x - p[4][np.argmin(np.abs(p[4][:, None] - x), axis=0)] for p in P])
+    h = ax[0].hist2d(near, clk_n, bins=(125, 100), range=((-3.5, 3.5), (-0.05, 1.05)), norm=LogNorm(), cmap='Blues')
+    fig.colorbar(h[3], ax=ax[0])
+    ax[0].set(title=f'Clock waveforms ({len(P)} events), aligned to the nearest rising edge', xlabel='t - edge [ns]', ylabel='normalised')
+    d = np.concatenate([np.diff(p[4]) for p in P])
+    ax[1].hist(1e3 * d, bins=120, range=(PERIOD - 300, PERIOD + 300), histtype='step')
+    ax[1].axvline(PERIOD, color='k', ls='--'); ax[1].set(title=f'Distance of consecutive rising edges: mean {1e3 * d.mean():.1f}, SD {1e3 * d.std():.1f} ps', xlabel='ps')
+    ax[2].hist(1e3 * o['clk_period'][g], bins=100, range=tuple(np.nanpercentile(1e3 * o['clk_period'][g], [0.1, 99.9])), histtype='step')
+    ax[2].axvline(PERIOD, color='k', ls='--'); ax[2].set(title='Mean clock period per event (good pulses)', xlabel='ps')
+    fig.tight_layout(); fig.savefig(pdir / 'mcp_clock.png', dpi=100); plt.close(fig)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--cfg', required=True, help='step1 cfg, as for preliminary_selection.py (runs, Vov)')
+    p.add_argument('--vov', type=float, default=None, help='same as preliminary_selection.py (file selection)')
+    p.add_argument('--reco', default=ps.RECO)
+    p.add_argument('--h4daq', default=H4DAQ, help='H4DAQ dataTree folder: <h4daq>/<run>/<spill:04d>.root')
+    p.add_argument('--output', default=NPZ, help='writes <output>/<label>/mcp/mcp_hits.npz')
+    p.add_argument('--plotdir', default=PLOTDIR)
+    p.add_argument('--name', default='mcp_hits.npz', help='output file name in <output>/<label>/mcp/ (for variants)')
+    p.add_argument('--mcp-ch', type=int, default=1, help='digitizer channel of the MCP')
+    p.add_argument('--clock-ch', type=int, default=3, help='digitizer channel of the common clock')
+    p.add_argument('--clock-edge', choices=['previous', 'nearest'], default='nearest',
+                   help='clock edge used for the MCP phase delta')
+    p.add_argument('--dt', type=float, default=0.2, help='digitizer sample period [ns] (5 GS/s)')
+    p.add_argument('--cfd', type=float, default=0.5, help='CFD fraction')
+    p.add_argument('--min-amp', type=float, default=100., help='MCP amplitude threshold [ADC]')
+    p.add_argument('--wmin-sat', type=float, default=20., help='saturated if the waveform minimum is <= this [ADC]')
+    p.add_argument('--match-window', type=float, default=300., help='H4DAQ-TOFHIR match window [us]')
+    a = p.parse_args()
+    if a.vov is None:
+        a.vov = float(ps.read_cfg(a.cfg).get('vov', ['3.0'])[0])
+    import ROOT
+    ROOT.gROOT.SetBatch(True)
+    process(a, ROOT)
+
+
+if __name__ == '__main__':
+    main()

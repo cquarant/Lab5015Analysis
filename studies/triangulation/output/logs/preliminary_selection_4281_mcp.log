@@ -1,0 +1,77 @@
+>>> entry 0 / 10595995	(0%)
+>>> entry 1000000 / 10595995	(0.0943753%)
+>>> entry 2000000 / 10595995	(0.188751%)
+>>> entry 3000000 / 10595995	(0.283126%)
+>>> entry 4000000 / 10595995	(0.377501%)
+>>> entry 5000000 / 10595995	(0.471876%)
+>>> entry 6000000 / 10595995	(0.566252%)
+>>> entry 7000000 / 10595995	(0.660627%)
+>>> entry 8000000 / 10595995	(0.755002%)
+>>> entry 9000000 / 10595995	(0.849378%)
+>>> entry 10000000 / 10595995	(0.943753%)
+Info in <TCanvas::MakeDefCanvas>:  created default TCanvas with name c1
+runs [4281] -> 4281: 68 reco files, 10595995 entries
+ref04 th03: REF energy window 179.13 - 950
+ref04 th05: REF energy window 179.28 - 950
+ref04 th07: REF energy window 179.27 - 950
+ref04 th10: REF energy window 179.11 - 950
+ref04 th15: REF energy window 179.18 - 950
+ref04 th20: REF energy window 178.98 - 950
+ref04: 257671 DUT hits written to /eos/home-c/cquarant/TB_Sept2025_Studies4DN/tofhir_reco_skimmed_mcp/4281/ref04
+ref04: plots in /eos/home-c/cquarant/www/studies_triangulation/preliminary_selection_mcp/4281/ref04
+ref05 th03: REF energy window 187.57 - 950
+ref05 th05: REF energy window 187.60 - 950
+ref05 th07: REF energy window 187.54 - 950
+ref05 th10: REF energy window 187.65 - 950
+ref05 th15: REF energy window 187.93 - 950
+ref05 th20: REF energy window 187.46 - 950
+ref05: 557613 DUT hits written to /eos/home-c/cquarant/TB_Sept2025_Studies4DN/tofhir_reco_skimmed_mcp/4281/ref05
+ref05: plots in /eos/home-c/cquarant/www/studies_triangulation/preliminary_selection_mcp/4281/ref05
+ref07 th03: REF energy window 180.54 - 950
+ref07 th05: REF energy window 180.70 - 950
+ref07 th07: REF energy window 180.66 - 950
+ref07 th10: REF energy window 180.80 - 950
+ref07 th15: REF energy window 180.73 - 950
+ref07 th20: REF energy window 180.60 - 950
+ref07: 1188236 DUT hits written to /eos/home-c/cquarant/TB_Sept2025_Studies4DN/tofhir_reco_skimmed_mcp/4281/ref07
+ref07: plots in /eos/home-c/cquarant/www/studies_triangulation/preliminary_selection_mcp/4281/ref07
+ref08 th03: REF energy window 185.27 - 950
+ref08 th05: REF energy window 185.42 - 950
+ref08 th07: REF energy window 185.37 - 950
+ref08 th10: REF energy window 185.41 - 950
+ref08 th15: REF energy window 185.34 - 950
+ref08 th20: REF energy window 185.37 - 950
+ref08: 1264228 DUT hits written to /eos/home-c/cquarant/TB_Sept2025_Studies4DN/tofhir_reco_skimmed_mcp/4281/ref08
+ref08: plots in /eos/home-c/cquarant/www/studies_triangulation/preliminary_selection_mcp/4281/ref08
+ref09 th03: REF energy window 185.53 - 950
+ref09 th05: REF energy window 185.67 - 950
+ref09 th07: REF energy window 185.70 - 950
+ref09 th10: REF energy window 185.85 - 950
+ref09 th15: REF energy window 185.81 - 950
+ref09 th20: REF energy window 185.62 - 950
+ref09: 1149888 DUT hits written to /eos/home-c/cquarant/TB_Sept2025_Studies4DN/tofhir_reco_skimmed_mcp/4281/ref09
+ref09: plots in /eos/home-c/cquarant/www/studies_triangulation/preliminary_selection_mcp/4281/ref09
+ref10 th03: REF energy window 181.89 - 950
+ref10 th05: REF energy window 181.88 - 950
+ref10 th07: REF energy window 181.88 - 950
+ref10 th10: REF energy window 181.99 - 950
+ref10 th15: REF energy window 181.97 - 950
+ref10 th20: REF energy window 181.79 - 950
+ref10: 869302 DUT hits written to /eos/home-c/cquarant/TB_Sept2025_Studies4DN/tofhir_reco_skimmed_mcp/4281/ref10
+ref10: plots in /eos/home-c/cquarant/www/studies_triangulation/preliminary_selection_mcp/4281/ref10
+ref11 th03: REF energy window 180.98 - 950
+ref11 th05: REF energy window 180.93 - 950
+ref11 th07: REF energy window 180.74 - 950
+ref11 th10: REF energy window 180.93 - 950
+ref11 th15: REF energy window 180.87 - 950
+ref11 th20: REF energy window 181.07 - 950
+ref11: 476628 DUT hits written to /eos/home-c/cquarant/TB_Sept2025_Studies4DN/tofhir_reco_skimmed_mcp/4281/ref11
+ref11: plots in /eos/home-c/cquarant/www/studies_triangulation/preliminary_selection_mcp/4281/ref11
+ref12 th03: REF energy window 173.78 - 950
+ref12 th05: REF energy window 173.85 - 950
+ref12 th07: REF energy window 173.65 - 950
+ref12 th10: REF energy window 173.71 - 950
+ref12 th15: REF energy window 173.98 - 950
+ref12 th20: REF energy window 173.76 - 950
+ref12: 311171 DUT hits written to /eos/home-c/cquarant/TB_Sept2025_Studies4DN/tofhir_reco_skimmed_mcp/4281/ref12
+ref12: plots in /eos/home-c/cquarant/www/studies_triangulation/preliminary_selection_mcp/4281/ref12

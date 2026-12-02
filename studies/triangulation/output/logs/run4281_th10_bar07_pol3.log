@@ -1,0 +1,26 @@
+
+=== run 4281  DUT bar 7  th 10: coincidences per REF bar ===
+  REF 4:    2892
+  REF 5:    6518
+  REF 7:   15098
+  REF 8:   17109
+  REF 9:   16053
+  REF10:   12162
+  REF11:    6383
+  REF12:    4085
+  (no flat file for REF bars [0, 1, 2, 3, 6, 13, 14, 15])
+  events shared by REF pairs (triangle sample size):
+    REF7&REF8: 871
+    REF8&REF9: 803
+    REF9&REF10: 693
+    REF10&REF11: 483
+    REF7&REF9: 435
+    REF8&REF10: 373
+    REF11&REF12: 337
+    REF5&REF7: 333
+    REF4&REF5: 326
+    REF9&REF11: 279
+  REF8+REF9: triangle events 803; training 16306 (REF8) + 15250 (REF9)
+    done in 95 s -> /afs/cern.ch/work/c/cquarant/MTDTB/Simona_TB_CERN_Sep25/studies/triangulation/output/run4281/th10/bar07/ref08_ref09_pol3
+
+Summary table: /afs/cern.ch/work/c/cquarant/MTDTB/Simona_TB_CERN_Sep25/studies/triangulation/output/run4281/th10/summary_pol3.csv
