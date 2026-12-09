@@ -23,7 +23,7 @@ import tri_io
 RECO = '/eos/cms/store/group/dpg_mtd/comm_mtd/TB/MTDTB_H8_Sep2025/TOFHIR/reco'
 REF_BARS = [4, 5, 7, 8, 9, 10, 11, 12]
 MAX_ACTIVE_BARS = 3   # hard-coded in step1
-PLOTDIR = '/eos/home-c/cquarant/www/studies_triangulation/preliminary_selection'   # <PLOTDIR>/<label>/refNN/*.png
+PLOTDIR = tri_io.WWW   # <PLOTDIR>/<label>/preselection/refNN/*.png
 INDEX_PHP = '/eos/home-c/cquarant/www/index.php'   # plot-gallery page, copied into each plot folder if present
 
 # One pass over the chain; all cuts of step1 except the REF energy window, which needs the Landau fit first.
@@ -34,6 +34,9 @@ struct RecoRows {
   std::vector<float> r_eL, r_eR, r_avEn, r_totL, r_totR; std::vector<unsigned short> r_phL, r_phR;
   std::vector<long long> d_evt, d_tL, d_tR; std::vector<int> d_bar, d_vth;
   std::vector<float> d_eL, d_eR, d_totL, d_totR; std::vector<unsigned short> d_phL, d_phR;
+  // clock-phase quantities: qT1 (calibrated phase, cycles), t1coarse, qcoarse (QDC integration end), TAC
+  std::vector<float> r_qT1L, r_qT1R, d_qT1L, d_qT1R;
+  std::vector<unsigned short> r_t1cL, r_t1cR, r_qcL, r_qcR, r_tacL, r_tacR, d_t1cL, d_t1cR, d_qcL, d_qcR, d_tacL, d_tacR;
 };
 RecoRows reco_loop(TChain* tree, float my_step1, int maxActive,
                    const std::vector<int>& dutL, const std::vector<int>& dutR,
@@ -43,9 +46,13 @@ RecoRows reco_loop(TChain* tree, float my_step1, int maxActive,
                    const std::vector<float>& rcalL, const std::vector<float>& rcalR) {
   RecoRows o;
   float step1, step2; int channelIdx[256];
-  std::vector<float> *tot = 0, *energy = 0; std::vector<long long> *time = 0; std::vector<unsigned short> *t1fine = 0;
+  std::vector<float> *tot = 0, *energy = 0, *qT1 = 0; std::vector<long long> *time = 0;
+  std::vector<unsigned short> *t1fine = 0, *t1coarse = 0, *qcoarse = 0, *tacID = 0;
   tree->SetBranchStatus("*", 0);
-  for (auto b : {"step1", "step2", "channelIdx", "tot", "energy", "time", "t1fine"}) tree->SetBranchStatus(b, 1);
+  for (auto b : {"step1", "step2", "channelIdx", "tot", "energy", "time", "t1fine", "qT1", "t1coarse", "qcoarse", "tacID"})
+    tree->SetBranchStatus(b, 1);
+  tree->SetBranchAddress("qT1", &qT1); tree->SetBranchAddress("t1coarse", &t1coarse);
+  tree->SetBranchAddress("qcoarse", &qcoarse); tree->SetBranchAddress("tacID", &tacID);
   tree->SetBranchAddress("step1", &step1); tree->SetBranchAddress("step2", &step2);
   tree->SetBranchAddress("channelIdx", channelIdx); tree->SetBranchAddress("tot", &tot);
   tree->SetBranchAddress("energy", &energy); tree->SetBranchAddress("time", &time); tree->SetBranchAddress("t1fine", &t1fine);
@@ -76,6 +83,8 @@ RecoRows reco_loop(TChain* tree, float my_step1, int maxActive,
       o.r_totL.push_back(0.001*(*tot)[iL]); o.r_totR.push_back(0.001*(*tot)[iR]);
       o.r_tL.push_back((*time)[iL]); o.r_tR.push_back((*time)[iR]);
       o.r_phL.push_back((*t1fine)[iL]); o.r_phR.push_back((*t1fine)[iR]);
+      o.r_qT1L.push_back((*qT1)[iL]); o.r_qT1R.push_back((*qT1)[iR]); o.r_t1cL.push_back((*t1coarse)[iL]); o.r_t1cR.push_back((*t1coarse)[iR]);
+      o.r_qcL.push_back((*qcoarse)[iL]); o.r_qcR.push_back((*qcoarse)[iR]); o.r_tacL.push_back((*tacID)[iL]); o.r_tacR.push_back((*tacID)[iR]);
     }
     if (!anyRef) continue;
     // DUT bars and DUT-array shower veto (calibrated energies)
@@ -97,11 +106,14 @@ RecoRows reco_loop(TChain* tree, float my_step1, int maxActive,
       o.d_eL.push_back(eL[i]); o.d_eR.push_back(eR[i]); o.d_totL.push_back(totL[i]); o.d_totR.push_back(totR[i]);
       o.d_tL.push_back((*time)[iL]); o.d_tR.push_back((*time)[iR]);
       o.d_phL.push_back((*t1fine)[iL]); o.d_phR.push_back((*t1fine)[iR]);
+      o.d_qT1L.push_back((*qT1)[iL]); o.d_qT1R.push_back((*qT1)[iR]); o.d_t1cL.push_back((*t1coarse)[iL]); o.d_t1cR.push_back((*t1coarse)[iR]);
+      o.d_qcL.push_back((*qcoarse)[iL]); o.d_qcR.push_back((*qcoarse)[iR]); o.d_tacL.push_back((*tacID)[iL]); o.d_tacR.push_back((*tacID)[iR]);
     }
   }
   return o;
 }
 '''
+PHASE_KEYS = ('qT1L', 'qT1R', 't1cL', 't1cR', 'qcL', 'qcR', 'tacL', 'tacR')   # saved as is, REF ones with prefix 'r'
 
 
 def read_cfg(path):
@@ -288,9 +300,9 @@ def convert(a, ROOT):
                        V('float', [zeros.get(c, 0.0) for c in dutR]), V('float', calL), V('float', calR),
                        V('float', rcalL), V('float', rcalR))
     R = {k: np.asarray(getattr(o, 'r_' + k)).copy() for k in
-         ('evt', 'ref', 'vth', 'eL', 'eR', 'avEn', 'totL', 'totR', 'tL', 'tR', 'phL', 'phR')}
+         ('evt', 'ref', 'vth', 'eL', 'eR', 'avEn', 'totL', 'totR', 'tL', 'tR', 'phL', 'phR') + PHASE_KEYS}
     D = {k: np.asarray(getattr(o, 'd_' + k)).copy() for k in
-         ('evt', 'bar', 'vth', 'eL', 'eR', 'totL', 'totR', 'tL', 'tR', 'phL', 'phR')}
+         ('evt', 'bar', 'vth', 'eL', 'eR', 'totL', 'totR', 'tL', 'tR', 'phL', 'phR') + PHASE_KEYS}
 
     written = []
     for ref in a.refs:
@@ -306,7 +318,8 @@ def convert(a, ROOT):
                                        totR=r['totR'][m], win=(lo, hi), fit=fit)
             keep |= m & (r['avEn'] >= lo) & (r['avEn'] <= hi)
             print(f'ref{ref:02d} th{vth:02d}: REF energy window {lo:.2f} - {hi:.0f}')
-        r = {k: v[keep] for k, v in r.items()}
+        # Events outside the REF and DUT energy windows are kept (flag / window values saved): the windows are applied
+        # by tri_io.load_sample, after the energy correction of calib_energy.py, which needs the uncut spectra.
         dm = np.isin(D['evt'], r['evt'])
         d = {k: v[dm] for k, v in D.items()}
         pos = np.searchsorted(r['evt'], d['evt'])   # r['evt'] is sorted and unique for one REF bar
@@ -320,13 +333,15 @@ def convert(a, ROOT):
             g = dict(entry=d['evt'][m], tL=d['tL'][m], tR=d['tR'][m], eL=d['eL'][m], eR=d['eR'][m],
                      phL=d['phL'][m], phR=d['phR'][m], totL=d['totL'][m], totR=d['totR'][m],
                      rtL=r['tL'][p], rtR=r['tR'][p], reL=r['eL'][p], reR=r['eR'][p], rphL=r['phL'][p],
-                     rphR=r['phR'][p], rtotL=r['totL'][p], rtotR=r['totR'][p])
+                     rphR=r['phR'][p], rtotL=r['totL'][p], rtotR=r['totR'][p],
+                     **{k: d[k][m] for k in PHASE_KEYS}, **{'r' + k: r[k][p] for k in PHASE_KEYS})
+            rk = keep[p]                                  # inside the REF energy window
             # energyBin01 range from the step1 events of this group, before the extra cuts (as refCharacterization)
-            lo, hi, fit = dut_window(ROOT, 0.5 * (g['eL'] + g['eR']).astype(np.float64), minE(bar), f'ref{ref}_bar{bar}_th{vth}')
+            lo, hi, fit = dut_window(ROOT, 0.5 * (g['eL'][rk] + g['eR'][rk]).astype(np.float64), minE(bar), f'ref{ref}_bar{bar}_th{vth}')
             win = (lo, hi)
-            c = extra_cuts(g) & in_window(g, win)
-            dut_plots.setdefault(vth, {})[bar] = dict(eL=g['eL'], eR=g['eR'], totL=g['totL'], totR=g['totR'],
-                                                      sel=c, win=win, fit=fit)
+            c = extra_cuts(g)
+            dut_plots.setdefault(vth, {})[bar] = dict(eL=g['eL'][rk], eR=g['eR'][rk], totL=g['totL'][rk], totR=g['totR'][rk],
+                                                      sel=(c & in_window(g, win))[rk], win=win, fit=fit)
             if not c.any():
                 continue
             g = {k: v[c] for k, v in g.items()}
@@ -339,7 +354,7 @@ def convert(a, ROOT):
             written.append((ref, bar, vth, fp))
             n += int(c.sum())
         print(f'ref{ref:02d}: {n} DUT hits written to {out}')
-        plot_sample(Path(a.plotdir) / label, ref, ref_plots, dut_plots)
+        plot_sample(Path(a.plotdir) / label / 'preselection', ref, ref_plots, dut_plots)
     return written, runs
 
 
@@ -384,7 +399,7 @@ def plot_sample(base, ref, ref_plots, dut_plots):
     out = base / f'ref{ref:02d}'
     out.mkdir(parents=True, exist_ok=True)
     if Path(INDEX_PHP).is_file():
-        for d in (base, out):
+        for d in (base.parent, base, out):
             shutil.copy(INDEX_PHP, d / 'index.php')
     ths = sorted(ref_plots)
     fig, axs = plt.subplots(len(ths), 4, figsize=(20, 3.6 * len(ths)), squeeze=False)
@@ -487,7 +502,7 @@ def main():
     p.add_argument('--reco', default=RECO)
     p.add_argument('--production', default=tri_io.PRODUCTION, help='only for --compare')
     p.add_argument('--output', default=tri_io.NPZ)
-    p.add_argument('--plotdir', default=PLOTDIR, help='plots go to <plotdir>/<label>/refNN/')
+    p.add_argument('--plotdir', default=PLOTDIR, help='plots go to <plotdir>/<label>/preselection/refNN/')
     p.add_argument('--compare', action='store_true',
                    help='check against <production>/<run>/refNN/step1.root (single run only)')
     a = p.parse_args()

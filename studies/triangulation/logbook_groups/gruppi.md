@@ -10,6 +10,8 @@
 | 3920 | digitizer | "Digitizer Included in H4DAQ" |
 | 3970 | dubbio | "we remove the MCP and digitizer in the following runs"; poi HV MCP rimossa; nessuna lettura dichiarata |
 | 4022 | dubbio | "MCP in", ma lettura non dichiarata |
+| 4076 | digitizer | run 4076-4100: MCP letto dal digitizer (indicazione esterna, non scritta nel log) |
+| 4101 | dubbio | come da 4022: lettura non dichiarata |
 | 4173 | oscilloscopio | "oscilloscope" (CONF 83) |
 | 4193 | dubbio | CONF 84-85: non dichiarato, tra due CONF a oscilloscopio |
 | 4237 | oscilloscopio | "oscilloscope" (CONF 86) |
@@ -18,8 +20,11 @@
 | 4289 | dubbio | CONF 89: non dichiarato (probabile digitizer, come CONF 88 e 90) |
 | 4303 | digitizer* | CONF 90: dedotto da "digitizer disabled" a 4361 |
 | 4361 | oscilloscopio | "digitizer disabled. triggered by the scope" |
-| 4368 | oscilloscopio* | v_max, stessa CONF 90, nessun cambio dichiarato |
+| 4368 | oscilloscopio | run 4368, 4369, 4371 (v_max): MCP letto dall'oscilloscopio (indicazione esterna, non scritta nel log) |
 | 4378 | dubbio | CONF 91-94: non dichiarato |
+| 4391 | digitizer | run 4391: MCP letto dal digitizer (indicazione esterna, non scritta nel log) |
+| 4392 | dubbio | CONF 91-94: non dichiarato |
+| 4404 | digitizer | run 4404-4409: MCP letto dal digitizer (indicazione esterna, non scritta nel log) |
 | 4427 | digitizer | "Wire chambers + MCP read by digitizer" |
 | 4441 | oscilloscopio | "oscilloscope" |
 | 4479 | digitizer | "digitizer" |
@@ -156,7 +161,7 @@
 | 57 | 3.00 | 0b0001111 | 0 | 10 | 8 | 7 | 3980 3981 3983 3984 3986 3987 3988 | 78 | 0 30 20 10 -10 -20 -30 | 20 | 3.00/8/20/0001111/0 |  |
 | 58 | 3.00 | 0b0001111 | 0 | vuoto | 8 | 6 | 3989 3990 3991 3992 3993 3994 | 78 | 52 | 20 | 3.00/8/20/0001111/0 | ith1 vuoto nel log: 3989 3990 3991 3992 3993 3994 |
 
-### REF FE4519 (DM348, ASIC4) · MCP: dubbio · `config_ith1_ith2tbt_ithefilter`
+### REF FE4519 (DM348, ASIC4) · MCP: digitizer · `config_ith1_ith2tbt_ithefilter`
 
 | G | OV | delayE | attGain | ith1 | ith2 | n | run | CONF | angolo | ithE | fixed | note |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -205,7 +210,7 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 77 | vuoto | vuoto | vuoto | vuoto | vuoto | 1 | 4304 | 90 |  | (realized 5 was probably wrong and inherited from 0.9 OV settings) |  | riga vuota nel log: 4304 |
 
-### REF FE4519 (DM348, ASIC4) · MCP: oscilloscopio* · `config_ith1_ith2_ithefilter_vmax`
+### REF FE4519 (DM348, ASIC4) · MCP: oscilloscopio · `config_ith1_ith2_ithefilter_vmax`
 
 | G | OV | delayE | attGain | ith1 | ith2 | n | run | CONF | angolo | ithE | fixed | note |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|

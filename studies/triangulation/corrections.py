@@ -121,6 +121,74 @@ class ChannelCorrection:
         return out
 
 
+class RunPhaseCorrection:
+    """walk polN(energy) common to all runs + phase lookup per run (the phase shape changes between runs). A bin with
+    fewer than min_bin events in a run takes the value of the table of all runs. The tables keep the run offsets; only
+    their event-weighted mean is removed (it is degenerate with the walk constant)."""
+
+    def __init__(self, degree, nbins, min_bin=30):
+        self.degree, self.nbins, self.min_bin = degree, nbins, min_bin
+        self.walk_name = f'pol{degree}'
+
+    def fit(self, e, ph, run, y, passes=3):
+        self.erange = tuple(np.percentile(e, [0.5, 99.5]))
+        self.edges = np.linspace(*np.percentile(ph, [0.5, 99.5]), self.nbins + 1)
+        pc = np.zeros_like(y)
+        for _ in range(passes):
+            self.poly = robust_poly(e, y - pc, self.degree)
+            r = y - self.poly(np.clip(e, *self.erange))
+            self.data = (e, y - pc, ph, r, run)   # fit inputs of the last pass, for plotting
+            keep, b = inlier(r), self._bin(ph)
+            self.all = self._table(b[keep], r[keep], None)
+            self.runs = {int(u): self._table(b[keep & (run == u)], r[keep & (run == u)], self.all) for u in np.unique(run)}
+            pc = self._lookup(ph, run)
+            off = pc.mean()
+            self.all = self.all - off
+            self.runs = {u: v - off for u, v in self.runs.items()}
+            pc -= off
+        return self
+
+    def _table(self, b, r, fallback):
+        n = np.bincount(b, minlength=self.nbins)
+        s = np.bincount(b, r, minlength=self.nbins)
+        v = np.where(n >= self.min_bin, s / np.maximum(n, 1), np.nan)
+        if fallback is None:
+            ok = np.isfinite(v)
+            return np.where(ok, v, np.average(v[ok]) if ok.any() else 0.)
+        return np.where(np.isfinite(v), v, fallback)
+
+    def _bin(self, ph):
+        return np.clip(np.digitize(ph, self.edges) - 1, 0, self.nbins - 1)
+
+    def _lookup(self, ph, run):
+        b, out = self._bin(ph), np.empty(len(ph))
+        for u in np.unique(run):
+            m = run == u
+            out[m] = self.runs.get(int(u), self.all)[b[m]]
+        return out
+
+    def __call__(self, e, ph, run):
+        return self.poly(np.clip(e, *self.erange)) + self._lookup(ph, run)
+
+    def to_dict(self):
+        return dict(kind='bar_run', degree=self.degree, nbins=self.nbins, min_bin=self.min_bin,
+                    walk=dict(coef=list(self.poly.coef), domain=list(self.poly.domain)), erange=list(self.erange),
+                    edges=list(self.edges), all=list(self.all), runs={str(u): list(v) for u, v in self.runs.items()})
+
+    @classmethod
+    def from_dict(cls, d):
+        c = cls(d['degree'], d['nbins'], d['min_bin'])
+        c.poly = Polynomial(d['walk']['coef'], domain=d['walk']['domain'])
+        c.erange, c.edges, c.all = tuple(d['erange']), np.array(d['edges']), np.array(d['all'])
+        c.runs = {int(u): np.array(v) for u, v in d['runs'].items()}
+        return c
+
+
+def from_dict(d):
+    """ChannelCorrection or RunPhaseCorrection, from its to_dict()."""
+    return (RunPhaseCorrection if d['kind'] == 'bar_run' else ChannelCorrection).from_dict(d)
+
+
 if __name__ == '__main__':
     # Self-check: recover a known walk + phase shape from noisy data with outliers.
     rng = np.random.default_rng(1)
@@ -143,3 +211,16 @@ if __name__ == '__main__':
     assert np.array_equal(ChannelCorrection.from_dict(json.loads(json.dumps(c.to_dict())))(A, None), c(A, None))
     assert np.max(np.abs(c(A, None) - walk)) < 15, np.max(np.abs(c(A, None) - walk))
     print('ChannelCorrection self-check OK, residual rms', round(float(np.std(res)), 1))
+    # Per-run phase: two runs with different phase shapes and a 40 ps offset; run 3 has too few events (fallback)
+    n = 60000
+    e, ph, run = rng.uniform(100, 500, n), rng.uniform(0.5, 1.5, n), rng.choice([1, 2], n)
+    run[:50] = 3
+    shape = np.where(run == 1, 30 * np.sin(2 * np.pi * ph), 20 * np.cos(2 * np.pi * ph) + 40)
+    y = 0.5 * e + shape + rng.normal(0, 20, n)
+    c = RunPhaseCorrection(1, 12).fit(e, ph, run, y)
+    back = from_dict(json.loads(json.dumps(c.to_dict())))
+    assert np.array_equal(back(e, ph, run), c(e, ph, run))
+    res = y - c(e, ph, run)
+    for u in (1, 2):
+        assert abs(np.mean(res[run == u])) < 1 and np.std(res[run == u]) < 21.5, (u, np.mean(res[run == u]), np.std(res[run == u]))
+    print('RunPhaseCorrection self-check OK, residual rms', round(float(np.std(res[run != 3])), 1))

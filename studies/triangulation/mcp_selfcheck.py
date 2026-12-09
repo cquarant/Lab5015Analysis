@@ -27,6 +27,18 @@ truth = np.where(keep, np.cumsum(keep) - 1, -1)
 assert np.mean(idx[keep] == truth[keep]) > 0.995 and np.mean(idx[~keep] == -1) > 0.9, \
     (np.mean(idx[keep] == truth[keep]), np.mean(idx[~keep] == -1))
 
+# scope (coarse=True): one file = 2500 triggers from the middle of the spill, 9 ppm scale, ns-precise times,
+# unknown start; ch192 also has triggers outside the file and misses 1% of those inside
+yt = np.cumsum(rng.uniform(50, 600, 12000))                       # all triggers of the spill [us]
+f0 = 4000
+inside = rng.random(2500) > 0.01
+y = (1e6 * np.concatenate([yt[:f0], yt[f0:f0 + 2500][inside], yt[f0 + 2500:]])).astype(np.int64) + 10 ** 12
+x = (yt[f0:f0 + 2500] - yt[f0]) * (1 - 9e-6) + 57551.5e6 + rng.normal(0, 1e-3, 2500)
+idx, r = mr.match_times(x, y, 5., coarse=True)
+truth = np.where(inside, f0 + np.cumsum(inside) - 1, -1)
+assert np.mean(idx[inside] == truth[inside]) > 0.999 and np.mean(idx[~inside] == -1) > 0.9, \
+    (np.mean(idx[inside] == truth[inside]), np.mean(idx[~inside] == -1))
+
 # time frame: t192 = t_mcp + latency + 700 ps jitter; delta = t_mcp mod T. t_mcp must be recovered exactly
 t_mcp = rng.uniform(0, 1e9, 5000)
 t192 = np.round(t_mcp + 148e3 + rng.normal(0, 700, t_mcp.size)).astype(np.int64)

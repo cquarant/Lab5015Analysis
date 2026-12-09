@@ -2,7 +2,7 @@
 
 python3 make_report.py [--dest /eos/home-c/cquarant/TB_Sept2025_Studies4DN/studies_triangulation]
 """
-import argparse, csv, html, json, re, shutil, statistics, time
+import argparse, csv, html, json, math, re, shutil, statistics, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -101,7 +101,7 @@ def pair_rows(root, pol, refs):
 
 
 MCP = HERE / 'output_mcp/run4281/th10'
-MCP_PLOTS = Path('/eos/home-c/cquarant/www/studies_triangulation/mcp/4281')
+MCP_PLOTS = Path('/eos/home-c/cquarant/www/studies_triangulation/4281/mcp_reco')
 MCP_NPZ = '/eos/home-c/cquarant/TB_Sept2025_Studies4DN/tofhir_reco_skimmed_mcp/4281'
 
 
@@ -116,8 +116,9 @@ def glossary(rows):
 
 def mcp_mean(rows, k):
     """(inverse-variance weighted mean, its error for independent samples, plain mean, sample SD)."""
+    rows = [r for r in rows if math.isfinite(float(r[k]))]   # sigma from a negative variance (bad small sample): nan
     x, w = [float(r[k]) for r in rows], [float(r[k + '_err']) ** -2 for r in rows]
-    return (sum(a * b for a, b in zip(x, w)) / sum(w), sum(w) ** -0.5, statistics.mean(x), statistics.stdev(x))
+    return (sum(a * b for a, b in zip(x, w)) / sum(w), sum(w) ** -0.5, statistics.mean(x), statistics.stdev(x) if len(x) > 1 else 0.)
 
 
 def mcp_page(dest):
@@ -216,7 +217,7 @@ t_MCP = t192 − c − wrap(u − c),   wrap to [−T/2, T/2)</pre>
  ('phase constant per spill', 'c recomputed in each spill, minus the run value [ps]. It stays within about ±65 ps. t<sub>MCP</sub> uses only the run constant, and a common constant cancels in every width. The spill-to-spill scatter does not enter t<sub>MCP</sub> unless it changes the chosen clock cycle.'),
  ('t192 jitter', 'wrap(u − c) [ps], good pulses: how far t192 is from the time given by δ. Two populations about 1.3 ns apart; SD of 0.6 ns, 68 % half-width of 0.69 ns. It must stay well inside ±T/2 = ±3125 ps, where the wrong clock cycle would be chosen (a 6.25 ns error). 0.28 % of events are beyond T/4.'),
 ])}
-<p>Same plots in the <a href="https://cquarant.webtest.cern.ch/studies_triangulation/mcp/4281/">control-plot gallery</a>.</p>
+<p>Same plots in the <a href="https://cquarant.webtest.cern.ch/studies_triangulation/4281/mcp_reco/">control-plot gallery</a>.</p>
 
 <h2 id="quantities">Description of the plotted quantities</h2>
 <h3 id="residuals">Residuals (residuals.png, and residuals_logy.png for the tails)</h3>

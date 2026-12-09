@@ -23,6 +23,8 @@ READOUT = [
     (3920, 'digitizer', '"Digitizer Included in H4DAQ"'),
     (3970, 'dubbio', '"we remove the MCP and digitizer in the following runs"; poi HV MCP rimossa; nessuna lettura dichiarata'),
     (4022, 'dubbio', '"MCP in", ma lettura non dichiarata'),
+    (4076, 'digitizer', 'run 4076-4100: MCP letto dal digitizer (indicazione esterna, non scritta nel log)'),
+    (4101, 'dubbio', 'come da 4022: lettura non dichiarata'),
     (4173, 'oscilloscopio', '"oscilloscope" (CONF 83)'),
     (4193, 'dubbio', 'CONF 84-85: non dichiarato, tra due CONF a oscilloscopio'),
     (4237, 'oscilloscopio', '"oscilloscope" (CONF 86)'),
@@ -31,8 +33,11 @@ READOUT = [
     (4289, 'dubbio', 'CONF 89: non dichiarato (probabile digitizer, come CONF 88 e 90)'),
     (4303, 'digitizer*', 'CONF 90: dedotto da "digitizer disabled" a 4361'),
     (4361, 'oscilloscopio', '"digitizer disabled. triggered by the scope"'),
-    (4368, 'oscilloscopio*', 'v_max, stessa CONF 90, nessun cambio dichiarato'),
+    (4368, 'oscilloscopio', 'run 4368, 4369, 4371 (v_max): MCP letto dall\'oscilloscopio (indicazione esterna, non scritta nel log)'),
     (4378, 'dubbio', 'CONF 91-94: non dichiarato'),
+    (4391, 'digitizer', 'run 4391: MCP letto dal digitizer (indicazione esterna, non scritta nel log)'),
+    (4392, 'dubbio', 'CONF 91-94: non dichiarato'),
+    (4404, 'digitizer', 'run 4404-4409: MCP letto dal digitizer (indicazione esterna, non scritta nel log)'),
     (4427, 'digitizer', '"Wire chambers + MCP read by digitizer"'),
     (4441, 'oscilloscopio', '"oscilloscope"'),
     (4479, 'digitizer', '"digitizer"'),
@@ -113,8 +118,18 @@ top = {}
 for g in out:
     top[g['DUT']] = min(top.get(g['DUT'], 9999), int(g['run'][:4]))
 out.sort(key=lambda g: (top[g['DUT']], first[sec(g)], int(g['run'][:4])))
-for i, g in enumerate(out, 1):
-    g['G'] = i
+# numerazione congelata: un gruppo con gli stessi run di gruppi.csv tiene il suo G (output già prodotti),
+# un gruppo nuovo prende il primo numero libero dopo il massimo
+try:
+    old = {g['run']: int(g['G']) for g in csv.DictReader(open('gruppi.csv'))}
+except FileNotFoundError:
+    old = {}
+nxt = max(old.values(), default=0)
+for g in out:
+    if g['run'] not in old:
+        nxt += 1
+    g['G'] = old.get(g['run'], nxt)
+assert len({g['G'] for g in out}) == len(out)
 
 # autocontrollo: ogni riga del log in un solo gruppo, nessuna persa
 logged = {int(m[1]) for m in re.finditer(r'^(\d{4}),', open('logbook_2026-12-01.csv').read(), re.M)}
@@ -123,7 +138,7 @@ assert sum(len(m) for m in groups.values()) == len(rows)
 
 cols = ['G', 'DUT', 'REF', 'MCP', 'DAQ', 'scansionato', 'OV', 'delayE', 'attGain', 'ith1', 'ith2', 'n', 'run', 'CONF', 'angolo', 'ithE', 'fixed', 'note']
 with open('gruppi.csv', 'w', newline='') as f:
-    w = csv.DictWriter(f, cols); w.writeheader(); w.writerows(out)
+    w = csv.DictWriter(f, cols); w.writeheader(); w.writerows(sorted(out, key=lambda g: g['G']))
 
 with open('gruppi.md', 'w') as f:
     p = lambda *a: print(*a, file=f)

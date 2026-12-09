@@ -327,14 +327,24 @@ def _profile(ax, x, y, edges):
         v = v[inlier(v)] if len(v) >= 20 else []
         if len(v) >= 20:
             cen.append(0.5 * (edges[i] + edges[i + 1])); m.append(v.mean()); err.append(v.std() / np.sqrt(len(v)))
-    ax.errorbar(cen, m, err, fmt='o', ms=3, color='k', label='trimmed mean')
+    ax.errorbar(cen, m, err, fmt='o', ms=4, color='k', mfc='w', mec='k', mew=1, label='trimmed mean')
 
 
-def _data_panel(ax, x, y, xr):
+def fit_style(lw=2):
+    """Red fit line with a white outline, readable on the dark end of viridis."""
+    from matplotlib import patheffects as pe
+    return dict(color='#d62728', lw=lw, path_effects=[pe.Stroke(linewidth=lw + 2, foreground='w'), pe.Normal()])
+
+
+def _data_panel(ax, x, y, xr, yr=None):
+    """2D histogram of the fit inputs (viridis, log z, with colorbar). Returns 16 profile bin edges along x."""
     from matplotlib.colors import LogNorm
-    lo, hi = np.percentile(y, [1, 99])
-    pad = 0.15 * (hi - lo)
-    ax.hist2d(x, y, bins=(60, 60), range=(xr, (lo - pad, hi + pad)), cmap='Greys', norm=LogNorm(), cmin=1)
+    if yr is None:
+        lo, hi = np.percentile(y, [1, 99])
+        pad = 0.15 * (hi - lo)
+        yr = (lo - pad, hi + pad)
+    h = ax.hist2d(x, y, bins=(60, 60), range=(xr, yr), cmap='viridis', norm=LogNorm(), cmin=1)
+    ax.figure.colorbar(h[3], ax=ax, pad=0.01, label='events')
     return np.linspace(*xr, 16)
 
 
@@ -357,16 +367,16 @@ def plot_corrections(sets, corr, path, k1, k2):
         xr = (np.percentile(e, 0.2), np.percentile(e, 99.8))
         _profile(axs[0, j], e, yw, _data_panel(axs[0, j], e, yw, xr))
         x = np.linspace(*xr, 200)
-        axs[0, j].plot(x, c.poly(np.clip(x, *c.erange)), color='#d62728', lw=2, label=f'pol{c.degree} fit')
+        axs[0, j].plot(x, c.poly(np.clip(x, *c.erange)), label=f'pol{c.degree} fit', **fit_style())
         axs[0, j].set(title=f'{title}: time walk', xlabel=xlab, ylabel='residual [ps]')
         if c.nbins > 0:
             _data_panel(axs[1, j], ph, r, (c.edges[0], c.edges[-1]))
             _profile(axs[1, j], ph, r, c.edges)
             # lookup values are mean-subtracted; add back the mean so they sit on the data
-            axs[1, j].stairs(c.values + np.mean(r[inlier(r)]), c.edges, color='#d62728', lw=2, label='phase lookup')
+            axs[1, j].stairs(c.values + np.mean(r[inlier(r)]), c.edges, label='phase lookup', **fit_style())
             axs[1, j].set(title=f'{title}: phase (empty bins: {c.empty_bins})', xlabel='t1fine', ylabel='residual after walk [ps]')
     axs[0, 0].legend(loc='upper right', fontsize=8); axs[1, 0].legend(loc='upper right', fontsize=8)
-    fig.suptitle('Corrections re-derived on training events (disjoint from triangle events): fit inputs (grey, log z), '
+    fig.suptitle('Corrections re-derived on training events (disjoint from triangle events): fit inputs (viridis, log z), '
                  'trimmed-mean profile (black), fitted correction (red)')
     fig.tight_layout()
     fig.savefig(path, dpi=100)
