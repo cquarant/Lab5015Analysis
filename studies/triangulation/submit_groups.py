@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """HTCondor DAG of run_pipeline.py for several cfgs: presel (one job per REF bar) and mcpreco in parallel, then
 calib_energy -> (calib_dut_mcp, calib_ref_mcp in parallel) -> calib_mcp -> triangulation. The triangulation waits for the
-calib_mcp of the 'mcpCalib' label. Labels without the MCP: calib_energy -> calib_dutref -> triangulation. Default steps as
-run_pipeline.py (calib_dutref only without the MCP); --steps forces a list for every cfg.
+calib_mcp of the 'mcpCalib' label. Labels without the MCP: calib_energy -> triangulation (dutref_triangulation.py). Default
+steps as run_pipeline.py (no calib_dutref); --steps forces a list for every cfg.
 
     python3 submit_groups.py cfg/G7*.cfg            (--dry-run writes the DAG without submitting it)
     python3 submit_groups.py cfg/G7*.cfg --steps mcpreco calib_mcp triangulation   (only the MCP part)
@@ -57,7 +57,7 @@ def main():
         cal[label] = c.get('mcpCalib', [label])[0]
         big = len(runs) > 10                          # selection memory grows with the number of events
         has_mcp = c.get('mcp', ['no'])[0] == 'yes'
-        steps = a.steps or [s for s in STEPS if s != ('calib_dutref' if has_mcp else None)]
+        steps = a.steps or [s for s in STEPS if s != 'calib_dutref']
         if not has_mcp:
             steps = [s for s in steps if s not in ('mcpreco', 'calib_dut_mcp', 'calib_ref_mcp', 'calib_mcp')]
         first = [job(f'{nid}_presel{r:02d}', f'--cfg {f} --steps presel --refs {r}', 6 if big else 2, '18GB' if big else '6GB')

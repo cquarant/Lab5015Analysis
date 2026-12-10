@@ -22,6 +22,8 @@ READOUT = [
     (3807, 'antecedente', 'prima di "Digitizer Included in H4DAQ"'),
     (3920, 'digitizer', '"Digitizer Included in H4DAQ"'),
     (3970, 'dubbio', '"we remove the MCP and digitizer in the following runs"; poi HV MCP rimossa; nessuna lettura dichiarata'),
+    (3989, 'assente', 'run 3989-3994: MCP non presente (indicazione esterna, non scritta nel log)'),
+    (3995, 'dubbio', '"we remove the MCP and digitizer in the following runs"; poi HV MCP rimossa; nessuna lettura dichiarata'),
     (4022, 'dubbio', '"MCP in", ma lettura non dichiarata'),
     (4076, 'digitizer', 'run 4076-4100: MCP letto dal digitizer (indicazione esterna, non scritta nel log)'),
     (4101, 'dubbio', 'come da 4022: lettura non dichiarata'),
@@ -61,9 +63,12 @@ NOTES = {3810: 'attGain incerto: "comment attgain in .ini"', 3811: 'loggato attG
 for lo, hi, t in [(4013, 4022, 'config errata ("bad runs")'), (4173, 4175, 'DAQ config errata secondo il log'),
                   (4457, 4467, 'range_e errato'), (4218, 4220, 'nessun dato sul DUT (validi per REF+MCP)'),
                   (4294, 4296, '"wrong delayE"'), (4386, 4389, 'energia molto bassa'),
-                  (3941, 3952, '"ithE scan for DUT" ma fixedAsic=7'), (3989, 3994, 'ith1 vuoto nel log')]:
+                  (3941, 3952, '"ithE scan for DUT" ma fixedAsic=7'), (3989, 3994, 'ith1 vuoto nel log, 10 da indicazione esterna')]:
     for r in range(lo, hi + 1):
         NOTES[r] = '; '.join(filter(None, [NOTES.get(r), t]))
+
+ITH1 = {r: '10' for r in range(3989, 3995)}   # vuoto nel log; 10 da indicazione esterna
+
 
 def readout(run):
     return [x for x in READOUT if x[0] <= run][-1]
@@ -88,6 +93,7 @@ for r in csv.reader(open('logbook_2026-12-01.csv', newline='')):
     ov = 'scan' if 'scan' in s[7] else s[7] or 'vuoto'
     delay = s[12].split(' ')[0].replace('0b11111111', '0b1111111') or 'vuoto'
     i1, i2 = thr(s[8]), thr(s[9])
+    i1 = ITH1.get(run, i1)
     dut, ref = CONF[conf]
     key = (dut, ref, readout(run)[1], (base or 'vuoto') + wrong, scanned, ov, delay, s[13] or 'vuoto', i1, i2)
     angle = s[5].replace(' deg', '')

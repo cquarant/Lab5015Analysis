@@ -1,6 +1,6 @@
-# Three-detector triangulation of the DUT time resolution
+# Triangulation of the DUT and REF time resolution
 
-This study measures the DUT bar average-time resolution σ_D **without using tL−tR**. It uses events where the same DUT hit is in coincidence with two REF bars, R1 and R2. It then compares σ_D with Method A, σ(tL−tR)/2, on exactly the same events.
+This study measures the time resolution of the average time tAve = (tL+tR)/2 of the DUT and REF bars by triangulation, with the MCP (DUT – REF – MCP, `mcp_triangulation.py`) or without it (DUT – REF only, `dutref_triangulation.py`), and compares it with Method A, σ(tL−tR)/2, on the same events.
 
 The existing repo scripts are imported read-only and never modified. Background on why the legacy Method B can't differ from Method A is in `../method_comparison/NOTES.md`.
 
@@ -10,18 +10,19 @@ The existing repo scripts are imported read-only and never modified. Background 
 |---|---|
 | `cfg/run<RUN>.cfg` | step1 cfg of runs 4194, 4257, 4281, 4291 (copies of the production `withref.cfg`), input of `preliminary_selection.py` |
 | `preliminary_selection.py` | first stage: TOFHIR reco files → per-group `.npz`, with the `moduleCharacterization_step1` selections (see below) |
-| `triangulation.py` | analysis + command-line interface (run, bars, REF pairs, walk degree, …) |
+| `triangulation.py` | shared resolution metrics, DUT↔REF `train`, plot helpers |
+| `dutref_triangulation.py` | triangulation without the MCP (DUT – REF), see *Triangulation without the MCP* |
 | `corrections.py` | `ChannelCorrection`: per-channel time walk polN(E) + binned phase lookup, robust fits; reusable by other analyses (`python3 corrections.py` runs a self-check) |
-| `tri_io.py` | input: reads the `preliminary_selection.py` files; for the runs that have it, attaches the archived production corrections (cross-check b) |
-| `replot_corrections.py`, `tail_diagnostic.py` | small diagnostics (run 4281, bar 7), on the same inputs |
-| `output/` | default output directory (see below) |
-| `run_pipeline.py`, `submit_groups.py`, `energy_calibration.py`, `mcp_reco.py`, `calib_dutref.py`, `calib_mcp.py`, `mcp_triangulation.py`, `cfg/G*.cfg` | analysis with the MCP and of groups of runs: see *Triangulation with the MCP*, with the launch instructions in *How to run* |
+| `tri_io.py` | input: reads the `preliminary_selection.py` files (energy calibration and windows applied) |
+| `tdiff_study.py` | diagnostic: Method A vs the MCP triangle in G62 (report tab *tDiff study*) |
+| `output/` | archive of the removed two-REF-bar analysis (run 4281); nothing writes there any more |
+| `run_pipeline.py`, `submit_groups.py`, `energy_calibration.py`, `mcp_reco.py`, `calib_dutref.py`, `calib_mcp.py`, `mcp_triangulation.py`, `cfg/G*.cfg` | pipeline of a group of runs, with or without the MCP: see *Triangulation with the MCP* and *How to run* |
 
 ## Environment
 
 Tested on lxplus9 (AlmaLinux 9) with the system Python 3.9.25, ROOT 6.40.04 (PyROOT), numpy 1.23.5, scipy 1.9.3 and matplotlib 3.4.3. These are the defaults of `python3` on lxplus; no setup script is needed.
 
-ROOT is needed by `preliminary_selection.py`. `triangulation.py` needs it only the first time the archive of a sample is read (cross-check b): a dictionary for `ModuleEventWithRefClass` is built from `interface/AnalysisUtils.h` into `<cache>/root_dictionary`, and the joined archive is cached as `.npz`. The script forces single-threaded BLAS: the many small fits are slower with threads.
+ROOT is needed by `preliminary_selection.py`. The analysis scripts force single-threaded BLAS: the many small fits are slower with threads.
 
 ## First stage: preliminary selection, reco → npz (`preliminary_selection.py`)
 
@@ -36,7 +37,7 @@ The real starting point of the study is the TOFHIR reco data, `/eos/cms/store/gr
 Each file holds the events of the step1 tree `data_barBBL-R_Vov3.00_thTT` of that REF bar that also pass the extra cuts below (7–9).
 Since 2026-12-03 the REF and DUT energy windows are **not** applied when writing (the energy correction of `calib_energy.py` needs the
 uncut spectra): `tri_io.load_sample` applies them on reading, after the correction; on the older npz it is a no-op. New branches, DUT and
-REF (`r` prefix): `qT1L qT1R` (calibrated phase, cycles), `t1cL t1cR` (t1coarse), `qcL qcR` (qcoarse), `tacL tacR`. Contents: `tL tR` (raw DUT times, also as `keys`), `eL eR` (intercalibrated energies), `phL phR` (t1fine), `totL totR`, the same for the REF bar (`rtL rtR reL reR rphL rphR rtotL rtotR`), the reco chain `entry` (unique event id, also across merged runs: `triangulation.py` matches the two REF samples on it), the `run` of each event, and `runs ref bar vov th ref_energy_window dut_energy_window dut_ch ref_ch` (TOFHIR channels).
+REF (`r` prefix): `qT1L qT1R` (calibrated phase, cycles), `t1cL t1cR` (t1coarse), `qcL qcR` (qcoarse), `tacL tacR`. Contents: `tL tR` (raw DUT times, also as `keys`), `eL eR` (intercalibrated energies), `phL phR` (t1fine), `totL totR`, the same for the REF bar (`rtL rtR reL reR rphL rphR rtotL rtotR`), the reco chain `entry` (unique event id, also across merged runs: the MCP table is joined on it), the `run` of each event, and `runs ref bar vov th ref_energy_window dut_energy_window dut_ch ref_ch` (TOFHIR channels).
 
 ```bash
 # run 4281, all REF bars (4 5 7 8 9 10 11 12)
@@ -91,171 +92,56 @@ Except where "selected" is written, the plots show the step1-level events; dashe
 
 Not applied, unlike `PassSelection`: |DUT−REF residual| < 5 ns. For run 4281, bar 7, th 10, the events that are not in the archived `flat_final` files (91 for REF8, 80 for REF9) are exactly those that fail this cut.
 
-## Inputs of `triangulation.py` (defaults)
+# Triangulation without the MCP (DUT – REF)
 
-- `--npz /eos/home-c/cquarant/TB_Sept2025_Studies4DN/tofhir_reco_skimmed`: the output of `preliminary_selection.py` (first run it for the run you want). This is the only input of the nominal analysis. Apart from the reco files and the energy intercalibration factors (in the cfg), the analysis needs nothing from the earlier production: every time correction is re-derived here.
-- Archive, for cross-check (b) only, runs 4194, 4257, 4281, 4291:
-  - `--flat /afs/cern.ch/work/c/cquarant/btl_multiref_selected_20261124/flat_final`: `<run>/refNN/barBB_Vov3.00_thTT_energyBin01.npz`, production `PassSelection` events with the archived corrected residuals;
-  - `--production /afs/cern.ch/work/c/cquarant/btl_multiref_selected_20261124/production_final`: `<run>/refNN/refCharacterization.root`, archived walk-corrected REF times.
-  - The archive is joined on the raw DUT timestamp pair. Every archived event must be found in the npz file, with identical raw values, otherwise the script stops. Cross-check (b) uses the triangle events present in the archive of both REF samples (their number is in the summary). Where the archive does not exist, or with `--no-archive`, (b) is skipped.
+`dutref_triangulation.py`, step `triangulation` of `run_pipeline.py` for the cfg with `mcp no`. It measures the resolution
+of the average time tAve = (tL+tR)/2 of the DUT bar and of the REF bar using only DUT and REF, one (DUT bar, REF bar) pair at
+a time, and compares four estimators on the same events.
 
-**Corrections in the archive (used only for cross-check b):**
-- REF walk: pol1 vs REF energy. It is fitted on DUT bar 7 events against the raw DUT tAve, and applied to all DUT bars.
-- DUT per-channel walk: pol1 vs eL and eR.
-- DUT phase: 50-bin profile lookup.
-- tDiff walk: pol1 vs eL/eR, plus a mean-phase profile.
-- All of these are fitted in-sample, separately for each REF sample.
+**Events.** All the events of the pair after `preliminary_selection.py` and the energy correction of `calib_energy.py`
+(`tri_io.load_sample`), with every DUT and REF channel above 0.8 × the peak of its energy distribution (as the MCP chain) and
+|D − R| within 5 σ_eff (another particle in one of the bars). Pairs with fewer than `--min-events` (500) are skipped.
 
-## Commands
+**Corrections**, fitted on the same events with k-fold (`--folds` 5, fold = entry % k): the fold f events are corrected with the
+fits made without them, so no event is corrected by a fit that saw it.
+- Channels: DUT L, R against the corrected REF tAve, then REF L, R against the corrected DUT tAve, alternated `--n-iter` (3)
+  times. Each channel: walk polN(E) (`--walk-degree` 1) common to all the runs of the label + lookup in qT1 (`--phase-bins` 12)
+  **per run** (`corrections.RunPhaseCorrection`; a bin with fewer than `--min-bin` 30 events in a run takes the value of all
+  the runs). Same model as `calib_vs_mcp.py`, with the tAve of the other bar in place of the MCP.
+- Method A of each bar: tL − tR of the corrected channels vs pol3(eL/eR) + lookup in the mean phase (`mt.qmean`).
 
-From `studies/triangulation/`:
+**Estimators of σ(tAve).** D, R = corrected tAve of DUT and REF; xL, xR = corrected DUT channels; rL, rR = REF channels;
+c_D = cov(xL, xR), c_R = cov(rL, rR). DUT and REF are independent; the L and R channels of one bar are not.
 
-```bash
-# Nominal test: run 4281, th 10, DUT bar 7, REF8+REF9, plus two alternative REF pairs
-python3 triangulation.py --run 4281 --threshold 10 --bars 7 --ref-pairs 8,9 7,8 7,9 --bootstrap 500
-
-# Time walk pol2 / pol3 instead of pol1 (applied to all channels; the Method A tDiff correction is always pol3)
-python3 triangulation.py --run 4281 --threshold 10 --bars 7 --ref-pairs 8,9 --walk-degree 2
-
-# Several DUT bars (each analysed separately), REF pair chosen automatically per bar
-python3 triangulation.py --run 4257 --threshold 10 --bars 5 6 7 8 --ref-pairs auto
-
-# Quick look: fixed corrections in the bootstrap, fewer replicates
-python3 triangulation.py --bars 7 --ref-pairs 8,9 --bootstrap 100 --no-boot-train
-```
-
-The coincidence counts for every available REF bar, and the largest pairwise overlaps (the triangle sample sizes), are always printed and written to `coincidence_counts.csv`. `auto` picks the two REF bars with the most coincidences, as requested. The best *triangle* pair (largest overlap) can be different; for bar 7 it is REF7+REF8, with 871 events vs 803 for REF8+REF9.
-
-| option | default | meaning |
+| estimator | formula | what it gives |
 |---|---|---|
-| `--run`, `--threshold`, `--vov` | 4281, 10, 3.0 | DUT group; `--run` is a run or a merge label (`4281_4282`); a merge has no archive, so cross-check (b) is skipped |
-| `--bars` | 7 | one or more DUT bars, analysed separately |
-| `--ref-pairs` | `8,9` | one or more pairs `a,b`, or `auto` |
-| `--walk-degree` | 1 | time-walk polynomial degree: 1, 2 or 3 (not used for the Method A tDiff, always pol3) |
-| `--phase-bins` | 10 | bins of the phase correction (0 = none) |
-| `--n-iter` | 3 | DUT↔REF correction iterations |
-| `--bootstrap` | 500 | replicates |
-| `--no-boot-train` | off | do not refit the corrections in each replicate |
-| `--core-window` | 2.0 | Gaussian core window, ±N σ |
-| `--outlier-cut` | 0 (off) | drop triangle events beyond N σ_eff in any pair difference |
-| `--min-events` | 100 | skip pairs with fewer triangle events |
-| `--npz`, `--flat`, `--production` | see Inputs | input and archive paths |
-| `--no-archive` | off | skip cross-check (b) |
-| `--output`, `--cache` | `./output`, `<output>/cache` | paths |
+| DUT triangle | [V(D−rL) + V(D−rR) − V(rL−rR)] / 2 | σ²_D + c_R: the REF L–R covariance is added to the DUT |
+| REF triangle | [V(R−xL) + V(R−xR) − V(xL−xR)] / 2 | σ²_R + c_D: the DUT L–R covariance is added to the REF |
+| DUT Method A | V(xL − xR − Q_D) / 4 | σ²_D − c_D: the DUT L–R covariance is removed |
+| REF Method A | V(rL − rR − Q_R) / 4 | σ²_R − c_R |
+| closure | V(D − R) | σ²_D + σ²_R exactly |
 
-Runtime is about 4 minutes per REF pair with 500 replicates and refitting (single core).
+So with positive L–R covariances the triangles are an upper and Method A a lower estimate, and
+√(σ²_D,tri + σ²_R,tri) ≥ σ(D − R) ≥ √(A²_D + A²_R): both are reported (`closure_tri`, `closure_A`, `sigma_DR`). The algebra
+holds for the variance (RMS); σ_eff and the Gaussian core are not additive, use them for the comparison only. Also reported:
+Method A without the tDiff correction (`A_D_matched`, `A_R_matched`).
 
-## Method
+Metrics RMS, σ_eff, Gaussian core (`triangulation.py`); errors: event bootstrap (`--bootstrap` 200) with the corrections fixed.
+Self-check: `python3 dutref_triangulation.py --selfcheck` (synthetic walk + per-run phase, independent channel noise: the four
+estimators must give back the true σ(tAve) of both bars).
 
-**Samples.** S_k = accepted events of REF sample k. Triangle events T = S_1 ∩ S_2, matched on the raw DUT timestamps. Training events = (S_1 ∖ T) ∪ (S_2 ∖ T): disjoint from T, with about 15k events each.
+**Output** `<out>/<label>/thTT/triangulation_nomcp/`: `summary.csv` (one row per pair and metric, every estimator with its
+bootstrap error) and per pair `barBB_refRR.json` (all the corrections, k-fold and on all the events, and the results), `.md`
+(table), `.png` (walk and qT1 lookup per run of the four channels, Method A of both bars), `_residuals.png` (distributions of
+the nine time differences). Report: tab *Gxx no MCP* of `make_group_report.py` (labels in `NOMCP_GROUPS`).
 
-**Corrections, re-derived on the training events only:**
-- Each of the six channels (DUT L/R, R1 L/R, R2 L/R) gets a time walk polN(own energy), fitted unbinned with 3·MAD trimming. Energies are clipped to the 0.5–99.5 % training range.
-- Each channel also gets a binned phase lookup: 10 equal-width bins over the 0.5–99.5 % phase range, with the trimmed mean of the residual per bin. Bins with < 20 events get no correction, so there is no empty-bin shift.
-- The REF channels are fitted against the corrected DUT tAve. The DUT channels are fitted against the corrected average of their REF, after removing the per-REF offset. This is iterated 3 times.
-- The tDiff correction for Method A follows the production scheme, but it is always a pol3 (`TDIFF_DEGREE`), whatever `--walk-degree` is: pol3(eL/eR), then a phase lookup vs (phL+phR)/2, fitted on tL−tR.
+**First results, G58 (V_OV 3 V, th 10, runs 3989–3993), σ_eff.** REF 5–9: DUT 34–40 ps (triangle) and 28–35 ps (Method A), REF
+34–39 and 31–33 ps; σ(D − R) = 44–49 ps lies between the two closures, as expected with positive L–R covariances. REF 11–12:
+Method A rises above the triangle (40–48 ps), as in G62 with the MCP (second population of events at the beam edge, report tab
+*tDiff study*).
 
-These fitting procedures differ from the production ones (unbinned trimmed fit instead of `TProfile` + pol1, and 10 instead of 50 phase bins). The equations being solved are the same.
-
-**Triangle**, with V = variance under a given metric, D = (tL^c + tR^c)/2, and R_k = (tL^c_k + tR^c_k)/2:
-
-```
-σ_D²  = [V(D−R1) + V(D−R2) − V(R1−R2)]/2
-σ_R1² = [V(D−R1) + V(R1−R2) − V(D−R2)]/2
-σ_R2² = [V(D−R2) + V(R1−R2) − V(D−R1)]/2
-```
-
-The assumption is that D, R1 and R2 are mutually uncorrelated. tL−tR is not used.
-
-**Channel decomposition**, with σ_Rk from the triangle, averaged over k = 1, 2:
-
-```
-σ_L²     = <V(tL^c − R_k) − σ_Rk²>
-σ_Rch²   = <V(tR^c − R_k) − σ_Rk²>
-cov(L,R) = [σ_L² + σ_Rch² − V(tL^c − tR^c)]/2
-ρ        = cov/(σ_L σ_Rch)
-```
-
-The same decomposition, with D as the third detector, gives ρ for each REF bar's own L/R channels.
-
-**Comparison.**
-- Method A is computed both ways: `A_direct` = σ(tDiff with the direct eL/eR + mean-phase correction)/2, and `A_matched` = σ(tL^c − tR^c)/2.
-- `delta_* = σ_D − A_*`, with z = delta / bootstrap SD, and a two-sided bootstrap p-value.
-- Ratio check: σ_D/A_matched vs √((1+ρ)/(1−ρ)). With exact variances and σ_L = σ_Rch this is an algebraic identity, not an independent test. The general form, `pred_ratio_general`, is exact for any σ_L, σ_Rch. The physics information is therefore the measured ρ itself: ρ ≠ 0 ⇔ σ_D ≠ A_matched.
-
-**Metrics.** Each variance V is computed in three ways:
-- `rms`: the sample variance, including tails;
-- `eff`: σ_eff², the half-width of the shortest 68.27 % interval;
-- `core`: a self-consistent Gaussian core. The mean and the truncation-corrected variance inside μ ± 2σ are iterated to convergence. For Gaussian data this is equivalent to a Gaussian fit in ±2σ, without binning.
-
-The residual plots also show a binned χ² Gaussian fit in the same window as a check.
-
-**Uncertainties.**
-- Each replicate resamples whole triangle events, so all differences stay correlated.
-- It also resamples the training events and refits all corrections. Use `--no-boot-train` to freeze them.
-- Central value = nominal sample. Error = bootstrap SD. The 16/84 % percentiles and the fraction of non-finite replicates are also given.
-- A negative variance combination gives **NaN**, is listed in `negative_variance_flags`, and is never clamped.
-
-**Cross-checks** (same tables):
-- (a) **two-fold inside the triangle sample**: train on one half, evaluate on the other, then swap;
-- (b) **archived in-sample production corrections** (only runs with the archive, on the triangle events present in it). Here the DUT correction differs between the two REF samples; its event-by-event RMS mismatch is reported.
-
-## Outputs
-
-`output/run<RUN>/th<TH>/`:
-- `summary_pol<N>.csv`: one row per bar × REF pair × metric, with every number and its bootstrap error.
-- `bar<BB>/coincidence_counts.csv`: events per REF bar, and pairwise overlaps.
-- `bar<BB>/ref<a>_ref<b>_pol<N>/`:
-  - `summary.md`: results tables (nominal + both cross-checks), outlier table, hardware flags;
-  - `results.json`: everything, including the variances in ps², outlier counts, archived invalid-phase counts, settings and runtime;
-  - `residuals.png`, `residuals_logy.png`: triangle-event distributions of D−R1, D−R2, R1−R2, tL−R1, tR−R1, the matched and direct tDiff, and each REF's own L−R. Each panel shows the Gaussian core (red curve), its window (shaded), and RMS, σ_eff, core σ and the binned fit;
-  - `bootstrap.png`: bootstrap distributions of σ_D, A_direct, A_matched, the two differences, ρ, σ_R1, σ_R2, REF ρ, σ_L and σ_Rch, for all three metrics;
-  - `corrections.png`: fit input data (2D histograms), trimmed-mean profiles and fitted walk curves and phase lookups. To redraw it without the bootstrap: `python3 replot_corrections.py output <a> <b> <deg>`;
-  - `bootstrap_replicates.npz`: all replicate values (`<metric>__<quantity>`).
-- `output/logs/`: console logs. `output/cache/`: joined archive events and the ROOT dictionary (safe to delete).
-
-## Caveats
-
-- **Biased subsample.** Triangle events are about 5 % of each REF sample. Their REF energies are higher (median ≈ 355 vs 280 ADC), and the DUT−REF tails are much larger. The overlaps also include REF pairs up to 8 bars apart. These are probably showers or multi-particle events, not one track crossing two bars. The absolute resolutions apply to this subsample. The A vs B comparison is valid because both are computed on the same events.
-- **Shared ASIC.** All REF bars are on one TOFHIR ASIC (4); the DUT is on ASIC 7. Noise common to R1 and R2 cancels in R1−R2. It shifts σ_D² by +cov(R1,R2), and σ_R1² and σ_R2² each by −cov(R1,R2). The flag is printed. Terms common to *all* channels (board clock) cancel everywhere and can't be measured.
-- **Only RMS is additive.** The triangle algebra and the ratio identity hold exactly only for true variances (`rms`). σ_eff and the Gaussian core are not additive for non-Gaussian distributions. Their triangle is an approximation, and their ρ and ratio check are not mutually consistent: the table shows this directly.
-- **RMS errors.** With ns-scale outliers in the sample, the RMS bootstrap distributions are broad and multi-peaked. Their SD and z are not meaningful. Use `--outlier-cut 5` for a usable RMS result (example output in `output_outliercut5/`).
-- **Two-fold cross-check.** It trains on about 400 events, and its bootstrap keeps those corrections fixed. Its errors are therefore underestimated, and it is less reliable than the nominal disjoint training.
-- The tilt (52°) was the same for the whole test beam and is not treated.
-
-## Status and conclusions (run 4281, th 10, DUT bar 7) — 2026-11-25
-
-The Method A tDiff correction was polN(eL/eR) with the N of each row (pol3 is used since 2026-11-30). These numbers were obtained with the old inputs (`flat_final` events, i.e. with the `energyBin01` and 5 ns cuts); they have not been redone on the `preliminary_selection.py` samples.
-
-Scope kept to one run, one threshold, one DUT bar. Nominal pair REF8+REF9 (803 triangle events), pol1, 500 bootstrap replicates with refitting; REF7+REF8 and REF7+REF9 as alternatives. Values in ps.
-
-| REF pair, walk | metric | σ_D (triangle) | A_direct = σ(tDiff)/2 | σ_D − A_direct |
-|---|---|---|---|---|
-| 8+9, pol1 | σ_eff | 43.6 ± 2.8 | 42.7 ± 1.8 | +0.9 ± 3.2 |
-| 8+9, pol1 | core | 38.8 ± 3.6 | 35.8 ± 2.2 | +2.9 ± 4.2 |
-| 8+9, pol2 | σ_eff | 40.5 ± 3.2 | 42.4 ± 1.9 | −1.9 ± 3.5 |
-| 8+9, pol3 | σ_eff | 41.3 ± 3.2 | 41.6 ± 1.7 | −0.3 ± 3.4 |
-| 8+9, pol1, cut 5σ_eff | RMS | 40.8 ± 3.1 | 50.7 ± 1.9 | −9.9 ± 3.4 |
-| 7+9, pol1 | σ_eff | 48.2 ± 3.8 | 43.6 ± 2.4 | +4.6 ± 4.3 |
-| 7+8, pol1 | σ_eff | 35.5 ± 5.5 | 46.6 ± 1.8 | −11.1 ± 5.7 |
-
-1. **The 1 DUT + 2 REF triangle works.** It gives a finite, stable σ_D with no tL−tR input. The precision is about ±3 ps from about 800 events. The result does not depend on the walk degree (pol1/2/3 agree within 3 ps).
-2. **On the Gaussian core / σ_eff, it agrees with Method A** for REF8+REF9, within 1σ: ρ(tL,tR) ≈ 0.0–0.2, consistent with zero.
-3. **Raw RMS is unusable.** ns-scale outliers (about 5 % of triangle events) make V(D−R) and V(R1−R2) huge, and σ_D ≈ 150 ± 50. Use `--outlier-cut 5`.
-4. **After the cut, RMS σ_D is about 10 ps *below* σ(tDiff)/2 (ρ = −0.37).** `tail_diagnostic.py` explains this. 32/745 events still sit at tDiff ≈ ±300–400 ps:
-   - In these events tL and tR shift in opposite directions: corr(L−R̄, R−R̄) = −0.53, against +0.11 in the core.
-   - The shift cancels in tAve: rms(D−R̄) is 89 ps here, against a tDiff/2 of 151 ps.
-   - They correlate with log(eL/eR), which is wider in the tails. corr(tDiff, log eL/eR) = −0.67 for the matched correction and −0.37 for the direct one.
-
-   This is the signature of a hit-position (light-sharing) effect along the bar that the pol(eL/eR) tDiff correction does not fully remove. It inflates σ(tDiff)/2 but not tAve. The triangle is insensitive to it by construction. This is the main argument for the method.
-5. **Open: REF7+REF8 is low.** σ_D is 28–35, against A ≈ 45, by −11 to −16 ps (2–2.5σ). It persists after the outlier cut. A positive cov(D, R_k) would cause this. So would a REF7–REF8 correlation of the opposite sign to the ASIC common mode. Adjacent REF bars (cross-talk, shared clusters) are suspect. Until this is understood, prefer non-adjacent REF pairs (8+9 is adjacent too, but it is consistent). The deficit **disappears in the two-fold cross-check**, where the corrections are trained inside the triangle sample: σ_D − A_direct = +5.1 ± 3.4 (σ_eff), and σ_R1(REF7) drops from 69 to 55 ps. So the corrections trained on non-triangle events seem not to describe the REF7/REF8 triangle events. REF7's own tL−tR has satellite peaks at ±300 ps.
-
-Next steps, if the approach is pursued:
-- Understand REF7+8 by measuring cov(R1,R2) on events with no DUT hit.
-- Add a position-aware (eL/eR) term to the REF/DUT corrections, and check that the ρ < 0 RMS tail disappears.
-- Only then extend to other bars, thresholds and runs.
-
-HTML report: `python3 make_report.py` writes it to `/eos/home-c/cquarant/TB_Sept2025_Studies4DN/studies_triangulation/`.
+The earlier triangle of the DUT tAve with the tAve of **two** REF bars was removed on 2026-12-10: the REF bars cross the DUT
+bars, so two REF bars never see the same point of the DUT bar.
 
 # Triangulation with the MCP (DUT – REF – MCP)
 
@@ -270,10 +156,10 @@ Separate steps, each with files as input and output (redesigned 2026-12-01; the 
 | `calib_energy` | `calib_energy.py` | `<npz>/<label>/calib_energy/energy_thTT.json`; plots `<out>/<label>/thTT/calib_energy/` |
 | `calib_dut_mcp` (only `mcp yes`) | `calib_vs_mcp.py --side dut` | `<out>/<label>/thTT/calib_dut_mcp/barBB_refRR.json`, `.png` |
 | `calib_ref_mcp` (only `mcp yes`) | `calib_vs_mcp.py --side ref` | `<out>/<label>/thTT/calib_ref_mcp/refRR_barBB.json`, `.png` |
-| `calib_dutref` (default only without MCP) | `calib_dutref.py` | `<out>/<label>/thTT/calib_dutref/barBB_refRR.json`, `.png` |
+| `calib_dutref` (not by default; only for `--scheme dutref`) | `calib_dutref.py` | `<out>/<label>/thTT/calib_dutref/barBB_refRR.json`, `.png` |
 | `calib_mcp` (only `mcp yes`) | `calib_mcp.py` | `<out>/<label>/thTT/calib_mcp/mcp.json`, `.png`, `mcp_compare.png` |
-| `triangulation` | `mcp_triangulation.py` (`mcp yes`), else `triangulation.py` | `<out>/<label>/thTT/triangulation/` |
-| synthetic self-checks | `mcp_selfcheck.py`, `corrections.py`, `calib_energy.py --selfcheck`, `calib_vs_mcp.py --selfcheck` | — |
+| `triangulation` | `mcp_triangulation.py` (`mcp yes`), `dutref_triangulation.py` (`mcp no`) | `<out>/<label>/thTT/triangulation/`, `triangulation_nomcp/` |
+| synthetic self-checks | `mcp_selfcheck.py`, `corrections.py`, `calib_energy.py --selfcheck`, `calib_vs_mcp.py --selfcheck`, `dutref_triangulation.py --selfcheck` | — |
 
 **v2 calibration chain** (2026-12-03, `PLAN_calib_v2.md`; default for `mcp yes`, tested on R4306 only):
 - `calib_energy`: E vs QDC integration time ti = ((qcoarse − t1coarse) mod 1024) + qT1, model dE/dti = c0 + c1·E per (channel, run),
@@ -308,6 +194,7 @@ www/studies_triangulation/<label>/
     preselection/refNN/     plots of preliminary_selection.py      (preselection_nomcp/: older selection without the ch192 window)
     mcp_reco/               plots of mcp_reco.py (variants in mcp_reco/mcp_hits_<name>/)
     thTT/calib_energy/  thTT/calib_dut_mcp/  thTT/calib_ref_mcp/  thTT/calib_mcp/  thTT/triangulation/
+    thTT/triangulation_nomcp/                            (labels without the MCP)
     thTT/calib_dutref/  thTT/triangulation_dutref/      (v1 scheme)
     variants/<name>/thTT/   old variant runs (MCP timing test on R4306_Vov3.00, G73 tests); new variants: a separate --out
     variants_v2/<name>/<label>/thTT/   MCP timing test variants with the v2 per-pair chain (R4306_Vov3.00, 2026-12-04)
@@ -318,9 +205,46 @@ A group of runs is one cfg (`cfg/G72_Vov3.00.cfg` … `G76_Vov1.20.cfg`, from `l
 `vov` (default of `--vov`), `threshold` (ith1 analysed), `mcp yes|no`, `mcpSource h4daq|scope` (MCP from the digitizer, default,
 or from the LeCroy scope: `mcp_reco.py --source scope`), `mcpCalib` (label whose MCP calibration the triangulation applies).
 
-## How to run
+# How to run (with and without the MCP)
 
 All commands from `studies/triangulation/`, with the default `python3` of lxplus. `--help` of each script lists all the options.
+The cfg key `mcp` decides the chain; the commands are the same, `run_pipeline.py` and `submit_groups.py` skip what does not apply:
+
+| | without the MCP (`mcp no`) | with the MCP (`mcp yes`) |
+|---|---|---|
+| cfg keys | `mcp no` (no `mcpSource`, no `mcpCalib`) | `mcp yes`, `mcpSource h4daq` or `scope`, `mcpCalib <label>` |
+| steps (default) | `presel` → `calib_energy` → `triangulation` | `presel` + `mcpreco` → `calib_energy` → `calib_dut_mcp` + `calib_ref_mcp` → `calib_mcp` → `triangulation` |
+| triangulation | `dutref_triangulation.py`: DUT – REF, per pair | `mcp_triangulation.py`: DUT – REF – MCP, per pair |
+| results | `<out>/<label>/thTT/triangulation_nomcp/summary.csv` | `<out>/<label>/thTT/triangulation/summary.csv` |
+| report | `NOMCP_GROUPS` in `make_group_report.py` → tab *Gxx no MCP* | `GROUPS` / `SCOPE_GROUPS` → tabs *Gxx v2* / *Gxx scope* |
+
+**Without the MCP** (example G58):
+
+```bash
+python3 submit_groups.py cfg/G58_Vov3.00.cfg --dag g58                 # condor: 8 presel -> calib_energy -> triangulation
+python3 run_pipeline.py --cfg cfg/G58_Vov3.00.cfg                      # or locally, all the steps
+python3 run_pipeline.py --cfg cfg/G58_Vov3.00.cfg --steps triangulation   # only the triangulation (presel, calib_energy done)
+# the script directly, for its options (one pair, other walk degree, more bootstrap replicas, another --out)
+python3 dutref_triangulation.py --label G58_Vov3.00 --vov 3 --threshold 10 --bars 11 --refs 7 --walk-degree 2 --bootstrap 500
+python3 make_group_report.py                                           # tab G58 no MCP (label in NOMCP_GROUPS)
+```
+
+**With the MCP** (example G73, MCP calibration of G72):
+
+```bash
+python3 submit_groups.py cfg/G72_Vov3.00.cfg cfg/G73_Vov2.00.cfg --dag g72g73   # condor, the whole chain
+python3 run_pipeline.py --cfg cfg/G73_Vov2.00.cfg                      # or locally, all the steps
+python3 run_pipeline.py --cfg cfg/G73_Vov2.00.cfg --steps triangulation   # only the triangulation
+python3 mcp_triangulation.py --label G73_Vov2.00 --vov 2 --threshold 20 --mcp-calib G72_Vov3.00 --mcp-min-amp 400
+python3 make_group_report.py
+```
+
+A data set with the MCP can also be analysed without it (as a check of the no-MCP method): a copy of its cfg with another
+`label` and `mcp no` needs its own `presel` and `calib_energy`, or, with the same label, run the script directly:
+`python3 dutref_triangulation.py --label R4237_Vov3.00 --vov 3 --threshold 10` (writes `triangulation_nomcp/`, does not
+touch the MCP results).
+
+The details of each step follow.
 
 **1. cfg of the group** (one cfg = one analysis; the runs listed in it are merged). Copy an existing one, for example `cfg/G73_Vov2.00.cfg`, and change:
 
@@ -328,7 +252,7 @@ All commands from `studies/triangulation/`, with the default `python3` of lxplus
 label G73_Vov2.00             # output name: use a new one, outputs with the same label are overwritten
 runs 4329 4330
 threshold 20                  # ith1 of the DUT to analyse
-mcp yes                       # no: mcpreco and calib_mcp are skipped, two-REF triangulation
+mcp yes                       # no: no mcpreco, calib_*_mcp, calib_mcp; DUT – REF triangulation
 mcpCalib G72_Vov3.00          # MCP calibration to apply. Needs cfg/G72_Vov3.00.cfg and its calib_mcp output. Absent: its own
 vov 2.00
 discCalibration .../configs/config_90.00/disc_calibration.tsv
@@ -349,7 +273,7 @@ python3 energy_calibration.py --cfg cfg/G73_Vov2.00.cfg
 **3a. Locally, step by step**
 
 ```bash
-python3 run_pipeline.py --cfg cfg/G73_Vov2.00.cfg                             # all the steps (calib_dutref only without MCP)
+python3 run_pipeline.py --cfg cfg/G73_Vov2.00.cfg                             # all the steps (never calib_dutref by default)
 python3 run_pipeline.py --cfg cfg/G73_Vov2.00.cfg --steps presel --refs 7 8   # selection, REF bars 7 and 8 only
 python3 run_pipeline.py --cfg cfg/G73_Vov2.00.cfg --steps mcpreco             # MCP times from the waveforms
 python3 run_pipeline.py --cfg cfg/G73_Vov2.00.cfg --steps calib_energy        # energy vs QDC integration time
@@ -422,8 +346,8 @@ python3 submit_groups.py cfg/G7*.cfg --dry-run          # writes groups.dag and 
 ```
 
 It builds a DAG of 14 jobs per cfg with the MCP: 8 `presel` (one per REF bar) and `mcpreco` in parallel, then `calib_energy` →
-(`calib_dut_mcp`, `calib_ref_mcp` in parallel) → `calib_mcp` → `triangulation`. Without the MCP: presel → `calib_energy` → `calib_dutref`
-→ `triangulation`. With `--steps` (same names as `run_pipeline.py`) only those jobs are in the DAG, chained in the same order; the steps
+(`calib_dut_mcp`, `calib_ref_mcp` in parallel) → `calib_mcp` → `triangulation`. Without the MCP: 10 jobs, presel → `calib_energy`
+→ `triangulation` (`dutref_triangulation.py`). With `--steps` (same names as `run_pipeline.py`) only those jobs are in the DAG, chained in the same order; the steps
 left out are read from disk.
 The triangulation also waits for the `calib_mcp` of the `mcpCalib` group, **if that group is in the same submission**; otherwise its calibration
 must already exist. A group with more than 10 runs gets 18 GB / 6 CPUs for `presel`, the others 6 GB / 2 CPUs. Time limit: 8 h per job.
@@ -448,7 +372,8 @@ After a failure (each job is retried once) DAGMan writes `groups.dag.rescue001`.
 cd $W && condor_submit_dag groups.dag                   # no -f: it would ignore the rescue file
 ```
 
-**4. Results**: `<out>/<label>/thTT/triangulation/summary.csv` (one row per bar, REF bar, metric and block) and one folder per sample;
+**4. Results**: with the MCP `<out>/<label>/thTT/triangulation/summary.csv` (one row per bar, REF bar, metric and block) and one folder per sample;
+without the MCP `<out>/<label>/thTT/triangulation_nomcp/summary.csv` and the files of each pair (see *Triangulation without the MCP*);
 plots at https://cquarant.webtest.cern.ch/studies_triangulation/<label>/. `block = nominal`: MCP calibration of `mcpCalib`;
 `own_mcp`: of the group itself. Check also the plots in `calib_energy/`, `calib_dut_mcp/`, `calib_ref_mcp/`, `calib_mcp/` (and
 `mcp_compare.png`) and `www/studies_triangulation/<label>/mcp_reco/`.
@@ -468,6 +393,8 @@ checks, and *MCP timing test* if `www/studies_triangulation/R4306_Vov3.00/varian
 not copied. The group list (`GROUPS`) and the nominal MCP calibration (`NOMINAL`) are at the top of the script: edit them for other groups.
 Web: https://cquarant.webtest.cern.ch/studies_triangulation_mcp/
 
+# Details of the triangulation with the MCP
+
 **Calibrations**
 - *Energy.* The intercalibration factors are keyed on (OV, threshold), and missing keys silently give 1. Each group has its own set.
   The method reproduces the official Conf90_Run4306 factors within 0.5 % (SD); at 0.9 V the factors differ from it by up to 20 %.
@@ -482,7 +409,7 @@ Web: https://cquarant.webtest.cern.ch/studies_triangulation_mcp/
 - Selection and MCP table must have the same `chain_sig` (same reco files): otherwise the scripts stop.
 - Check on run 4281 th 10 against the previous code: same 17 samples and events, mean σ_D +1.0, σ_M −1.0, A_direct 0.0 ps.
 
-Without MCP, `triangulation.py` still trains its own DUT–REF corrections (shared by its two REF bars); it does not read `calib_dutref`.
+Without MCP, `dutref_triangulation.py` fits its own DUT–REF corrections (k-fold, phase per run); it does not read `calib_dutref`.
 
 **The reco must have ch192 in the same event as the bars** (wider group window): the trigger arrives about 147 ns after the bar hits, beyond
 the 125 ns of `group_time_window = 20`. Run 4303 still has the old reco: it enters the DUT–REF training but gives no MCP events.
@@ -502,7 +429,7 @@ the 125 ns of `group_time_window = 20`. Run 4303 still has the old reco: it ente
 - Events: one sample per DUT bar × REF bar, with a good MCP pulse and the trigger in time (|t192 − tL − peak| < `--t192-window`, 3 ns). `--mcp-min-amp` raises the amplitude cut (output in `triangulation_amp<ADC>/`).
 - MCP correction (`calib_mcp.py`): walk QuadratureWalk(amplitude) (`--mcp-walk quad`, default), events beyond 3·MAD dropped, plus a lookup vs `delta`.
 - Triangle with D = DUT tAve, R = REF tAve, M = MCP: σ_D² = [V(D−R)+V(D−M)−V(R−M)]/2, and the same for σ_R and σ_M. With the MCP as reference it also gives σ_L, σ_R and ρ(tL,tR) of the DUT and of the REF. Method A is computed on the same events. Metrics and bootstrap are those of `triangulation.py`.
-- Unlike the two-REF triangulation, the MCP is read out by another system, so the TOFHIR ASIC common mode enters only D−R.
+- The MCP is read out by another system, so the TOFHIR ASIC common mode enters only D−R.
 - Outputs per sample: `summary.md`, `results.json`, `residuals*.png`, `bootstrap.png`. Per label: `summary.csv` (blocks `nominal` and `own_mcp`).
 
 **First results, run 4281, th 10, σ_eff, 17 samples (bars 10–14 × REF 5/7/8/9, 100–270 events each).** The samples of the same bar share MCP events, so the means are indicative:

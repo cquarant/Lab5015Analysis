@@ -9,6 +9,8 @@
 | 3807 | antecedente | prima di "Digitizer Included in H4DAQ" |
 | 3920 | digitizer | "Digitizer Included in H4DAQ" |
 | 3970 | dubbio | "we remove the MCP and digitizer in the following runs"; poi HV MCP rimossa; nessuna lettura dichiarata |
+| 3989 | assente | run 3989-3994: MCP non presente (indicazione esterna, non scritta nel log) |
+| 3995 | dubbio | "we remove the MCP and digitizer in the following runs"; poi HV MCP rimossa; nessuna lettura dichiarata |
 | 4022 | dubbio | "MCP in", ma lettura non dichiarata |
 | 4076 | digitizer | run 4076-4100: MCP letto dal digitizer (indicazione esterna, non scritta nel log) |
 | 4101 | dubbio | come da 4022: lettura non dichiarata |
@@ -159,7 +161,12 @@
 | G | OV | delayE | attGain | ith1 | ith2 | n | run | CONF | angolo | ithE | fixed | note |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 57 | 3.00 | 0b0001111 | 0 | 10 | 8 | 7 | 3980 3981 3983 3984 3986 3987 3988 | 78 | 0 30 20 10 -10 -20 -30 | 20 | 3.00/8/20/0001111/0 |  |
-| 58 | 3.00 | 0b0001111 | 0 | vuoto | 8 | 6 | 3989 3990 3991 3992 3993 3994 | 78 | 52 | 20 | 3.00/8/20/0001111/0 | ith1 vuoto nel log: 3989 3990 3991 3992 3993 3994 |
+
+### REF FE4519 (DM348, ASIC4) · MCP: assente · `config_ith1_ithefilter`
+
+| G | OV | delayE | attGain | ith1 | ith2 | n | run | CONF | angolo | ithE | fixed | note |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 58 | 3.00 | 0b0001111 | 0 | 10 | 8 | 6 | 3989 3990 3991 3992 3993 3994 | 78 | 52 | 20 | 3.00/8/20/0001111/0 | ith1 vuoto nel log, 10 da indicazione esterna: 3989 3990 3991 3992 3993 3994 |
 
 ### REF FE4519 (DM348, ASIC4) · MCP: digitizer · `config_ith1_ith2tbt_ithefilter`
 

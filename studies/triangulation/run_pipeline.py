@@ -6,10 +6,10 @@ subset can be run (or rerun) with --steps:
     calib_energy   calib_energy.py            energy vs QDC integration time  (applied when the npz are read)
     calib_dut_mcp  calib_vs_mcp.py --side dut DUT time calibration vs the MCP   (only 'mcp yes')
     calib_ref_mcp  calib_vs_mcp.py --side ref REF time calibration vs the MCP   (only 'mcp yes')
-    calib_dutref   calib_dutref.py            DUT and REF calibrations vs each other, events without MCP (not by default
-                                              with the MCP: the triangulation then needs --scheme dutref)
+    calib_dutref   calib_dutref.py            DUT and REF calibrations vs each other, events without MCP (not by default:
+                                              only for mcp_triangulation.py --scheme dutref)
     calib_mcp      calib_mcp.py               MCP time calibration            (only 'mcp yes')
-    triangulation  mcp_triangulation.py with the MCP, triangulation.py (DUT + 2 REF) without
+    triangulation  mcp_triangulation.py with the MCP; dutref_triangulation.py without (DUT and REF only, own corrections)
 cfg keys: label, vov, threshold, mcp (yes/no), mcpSource (h4daq/scope, default h4daq), mcpCalib (label whose MCP calibration is used in the triangulation;
 default: its own). That label must have been through calib_mcp. Its threshold is taken from cfg/<mcpCalib>.cfg.
 """
@@ -30,7 +30,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--cfg', required=True)
     p.add_argument('--steps', nargs='+', choices=STEPS, default=None,
-                   help='default: all, except calib_dutref for the labels with the MCP')
+                   help='default: all, except calib_dutref')
     p.add_argument('--refs', nargs='+', default=[str(r) for r in ps.REF_BARS],
                    help='REF bars; presel can be split in one job per REF bar (memory)')
     p.add_argument('--bars', nargs='+', default=['10', '11', '12', '13', '14'])
@@ -54,9 +54,8 @@ def main():
                 calib_dutref=['calib_dutref.py', *sample],
                 calib_mcp=['calib_mcp.py', *sample],
                 triangulation=['mcp_triangulation.py', *sample, '--mcp-calib', mcal, '--mcp-calib-threshold', mcal_th] if has_mcp else
-                ['triangulation.py', '--run', label, '--threshold', th, '--vov', vov, '--npz', a.npz, '--bars', *a.bars,
-                 '--ref-pairs', 'auto', '--no-archive'])
-    steps = a.steps or [s for s in STEPS if s != ('calib_dutref' if has_mcp else None)]
+                ['dutref_triangulation.py', *sample])
+    steps = a.steps or [s for s in STEPS if s != 'calib_dutref']
     for s in STEPS:
         if s not in steps:
             continue

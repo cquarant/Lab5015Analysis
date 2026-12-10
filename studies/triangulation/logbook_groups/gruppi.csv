@@ -56,7 +56,7 @@ G,DUT,REF,MCP,DAQ,scansionato,OV,delayE,attGain,ith1,ith2,n,run,CONF,angolo,ithE
 55,"FE4405 (PKU R,D)","FE4519 (DM348, ASIC4)",dubbio,config_ith1_ithefilter,,0.90,0b1111111,1,scan,60,1,4059,79,52,6,3.00/8/20/0001111/0,
 56,"FE4405 (PKU R,D)","FE4519 (DM348, ASIC4)",dubbio,vuoto,,vuoto,vuoto,vuoto,vuoto,vuoto,1,4036,79,,,,riga vuota nel log (MCP alignment): 4036
 57,FE4587 (PKU AA),"FE4519 (DM348, ASIC4)",dubbio,config_ith1_ithefilter,,3.00,0b0001111,0,10,8,7,3980 3981 3983 3984 3986 3987 3988,78,0 30 20 10 -10 -20 -30,20,3.00/8/20/0001111/0,
-58,FE4587 (PKU AA),"FE4519 (DM348, ASIC4)",dubbio,config_ith1_ithefilter,,3.00,0b0001111,0,vuoto,8,6,3989 3990 3991 3992 3993 3994,78,52,20,3.00/8/20/0001111/0,ith1 vuoto nel log: 3989 3990 3991 3992 3993 3994
+58,FE4587 (PKU AA),"FE4519 (DM348, ASIC4)",assente,config_ith1_ithefilter,,3.00,0b0001111,0,10,8,6,3989 3990 3991 3992 3993 3994,78,52,20,3.00/8/20/0001111/0,"ith1 vuoto nel log, 10 da indicazione esterna: 3989 3990 3991 3992 3993 3994"
 59,FE4587 (PKU AA),"FE4519 (DM348, ASIC4)",digitizer,config_ith1_ith2tbt_ithefilter,,3.00,0b0001111,0,10,scan,17,4076 4078 4080 4083 4084 4085 4087 4088 4089 4090 4091 4092 4094 4095 4096 4099 4100,81,52,20,3.00/40/20/0001111/0,
 60,FE4587 (PKU AA),"FE4519 (DM348, ASIC4)",digitizer,config_ith1_ith2tbt_ithefilter,,3.00,0b0001111,0,20,scan,7,4391 4404 4405 4406 4407 4408 4409,92 94,52,20,3.00/8/20/0001111/0 ; 3.00/40/20/0001111/0,
 61,FE4587 (PKU AA),"FE4519 (DM348, ASIC4)",oscilloscopio,config_ith1_ithefilter,,0.90,0b1111111,5,10,non usato,3,4173 4174 4175,83,52,20,3.00/40/20/0001111/0,"DAQ config errata secondo il log: 4173 4174 4175 | delayE loggato 0b11111111 (8 bit), letto 0b1111111: 4174 4175"

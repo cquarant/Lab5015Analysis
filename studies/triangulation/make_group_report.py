@@ -33,7 +33,9 @@ NOMINAL = 'G72_Vov3.00'
 SCOPE_GROUPS = {'G62_Vov3.00': (3.0, 10, 0, '0b0001111'), 'G66_Vov0.90': (0.9, 10, 0, '0b1111111'),
                 'G67_Vov3.00': (3.0, 20, 0, '0b0001111'),
                 'R4237_Vov3.00': (3.0, 10, 0, '0b0001111')}   # G62 single run, to compare with G62 (run merging)
-INFO = {**GROUPS, **SCOPE_GROUPS}
+# without the MCP: dutref_triangulation.py (DUT - REF triangles and Method A of both bars); one tab each
+NOMCP_GROUPS = {'G58_Vov3.00': (3.0, 10, 0, '0b0001111')}
+INFO = {**GROUPS, **SCOPE_GROUPS, **NOMCP_GROUPS}
 SERIES = ('#257de0', '#f47230', '#00b894')  # dataviz default categorical slots 1-3
 Q = [('sigma_D', 'σ<sub>D</sub>'), ('sigma_R', 'σ<sub>R</sub>'), ('sigma_M', 'σ<sub>M</sub>'),
      ('A_direct', 'σ(tDiff)/2 (Method A)'), ('delta_direct', 'σ<sub>D</sub> − Method A')]
@@ -359,10 +361,11 @@ def group_page(label, rows, mcp, dutref_meta):
     d = gdir(label)
     rr = sel(rows)
 
-    def agg(key):
+    def agg(key, metric='eff'):
+        rm = sel(rows, metric=metric)
         out = []
-        for val in sorted({r[key] for r in rr}, key=int):
-            s = [r for r in rr if r[key] == val]
+        for val in sorted({r[key] for r in rm}, key=int):
+            s = [r for r in rm if r[key] == val]
             out.append([f'{key.upper()} {val}', len(s), sum(int(r['n']) for r in s)] + [fmt(mcp_mean(s, k)) for k, _ in Q])
         return table([key.upper(), 'samples', 'events'] + [t for _, t in Q], out)
 
@@ -412,6 +415,8 @@ def group_page(label, rows, mcp, dutref_meta):
 {mean_table({label: (rows, mcp)}, 'own_mcp').replace('<td><a', '<td>own: <a')}
 {methods_fig}<h2>Per DUT bar (σ<sub>eff</sub>, nominal)</h2>{agg('bar')}
 <h2>Per REF bar (σ<sub>eff</sub>, nominal)</h2>{agg('ref')}
+<h2>Per DUT bar (Gaussian core, nominal)</h2>{agg('bar', 'core')}
+<h2>Per REF bar (Gaussian core, nominal)</h2>{agg('ref', 'core')}
 <h2>All samples (σ<sub>eff</sub>, nominal)</h2>{samples}
 <h2>Plots per sample</h2>{details}'''
 
@@ -674,6 +679,69 @@ bad sample: G75 v2 bar 13 REF 11 for σ<sub>M</sub>).</p>
 {fig('img/v1v2_compare.png', 'Left: weighted mean σ<sub>eff</sub> per group, v1 (open) and v2 adjusted (filled). Right: σ<sub>eff</sub> of every DUT bar × REF bar sample present in both, v2 adjusted vs v1 (grey: equal).')}'''
 
 
+NOMCP_Q = [('sigma_D_tri', 'DUT, triangle D, rL, rR'), ('A_D', 'DUT, Method A'), ('sigma_R_tri', 'REF, triangle R, xL, xR'),
+           ('A_R', 'REF, Method A'), ('sigma_DR', 'σ(D − R)'), ('closure_tri', '√(σ²<sub>D</sub>+σ²<sub>R</sub>) triangles'),
+           ('closure_A', '√(σ²<sub>D</sub>+σ²<sub>R</sub>) Method A')]
+
+
+def nomcp_plot(rows, stem):
+    """sigma(tAve) of DUT and REF vs DUT bar, triangle and Method A: one png per REF bar and metric (stem_{metric}_refNN.png)."""
+    det = [('DUT triangle', 'sigma_D_tri', SERIES[0], 'o', '-', SERIES[0]), ('DUT Method A', 'A_D', SERIES[0], '^', ':', 'white'),
+           ('REF triangle', 'sigma_R_tri', SERIES[1], 'o', '-', SERIES[1]), ('REF Method A', 'A_R', SERIES[1], '^', ':', 'white')]
+    for ref in sorted({int(r['ref']) for r in rows}):
+        for metric, title in (('eff', 'σ_eff'), ('core', 'Gauss core')):
+            fig_, ax = plt.subplots(figsize=(5, 4))
+            rr = sorted((r for r in rows if r['metric'] == metric and int(r['ref']) == ref), key=lambda r: int(r['bar']))
+            for i, (lab, k, c, mk, ls, mfc) in enumerate(det):
+                ax.errorbar([int(r['bar']) + 0.05 * (i - 1.5) for r in rr], [float(r[k]) for r in rr], yerr=[float(r[k + '_err']) for r in rr],
+                            fmt=mk, ls=ls, color=c, mfc=mfc, ms=5, lw=1.2, capsize=0, label=lab)
+            ax.set_title(f'REF bar {ref}: {title} of tAve', fontsize=10)
+            ax.set(xlabel='DUT bar', ylabel='time resolution [ps]', ylim=(0, 80))
+            ax.grid(axis='y', color='#e4ecef', lw=1)
+            for sp in ('top', 'right'):
+                ax.spines[sp].set_visible(False)
+            ax.legend(frameon=False, fontsize=8, ncol=2)
+            fig_.tight_layout(); fig_.savefig(f'{stem}_{metric}_ref{ref:02d}.png', dpi=110); plt.close(fig_)
+
+
+def nomcp_page(label, out):
+    """Tab of a label without the MCP: results of dutref_triangulation.py."""
+    d = gdir(label) / 'triangulation_nomcp'
+    rows = csv_rows(d / 'summary.csv')
+    v, th, ag, de = INFO[label]
+    nomcp_plot(rows, out / f'img/nomcp_{short(label)}')
+    eff = sorted((r for r in rows if r['metric'] == 'eff'), key=lambda r: (int(r['bar']), int(r['ref'])))
+    refs = sorted({int(r['ref']) for r in rows})
+    grid = '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem">'
+    figs = ''.join(f'<h3>{t}</h3>' + grid + ''.join(fig(f'img/nomcp_{short(label)}_{m}_ref{f:02d}.png', f'REF bar {f}') for f in refs) + '</div>'
+                   for m, t in (('eff', 'σ<sub>eff</sub>'), ('core', 'Gaussian core')))
+    tab = table(['bar', 'REF', 'N'] + [t for _, t in NOMCP_Q] + ['plots'],
+                [[r['bar'], r['ref'], r['n']] + [f'{float(r[k]):.1f} ± {float(r[k + "_err"]):.1f}' for k, _ in NOMCP_Q]
+                 + [f'<a href="#b{r["bar"]}r{r["ref"]}">plots</a>'] for r in eff])
+    details = ''
+    for r in eff:
+        p = d / f'bar{int(r["bar"]):02d}_ref{int(r["ref"]):02d}'
+        details += (f'<details id="b{r["bar"]}r{r["ref"]}"><summary>DUT bar {r["bar"]}, REF {r["ref"]} (N = {r["n"]})</summary>'
+                    + md(p.with_suffix('.md').read_text().split('\n', 1)[1])
+                    + fig(rel(f'{p}_residuals.png'), 'Distributions of the time differences used by the estimators (k-fold corrected).')
+                    + fig(rel(p.with_suffix('.png')), 'Corrections (fits on all the events): walk and qT1 lookup per run of the four channels, '
+                          'each against the tAve of the other bar; Method A tL − tR vs eL/eR of DUT and REF.')
+                    + '</details>')
+    return f'''
+<p>V<sub>OV</sub> {v:.2f} V, ith1 {th}, attGain {ag}, delayE {de}. Runs: {' '.join(runs_of(label))}. No MCP in these runs.
+Results directory: <code>{d}</code> (<code>dutref_triangulation.py</code>).</p>
+<p>One (DUT bar, REF bar) pair at a time, DUT and REF only. Corrections (5-fold: each event corrected with fits that did not see it):
+DUT L, R against the corrected REF t<sub>Ave</sub> and REF L, R against the corrected DUT t<sub>Ave</sub>, alternated; walk pol1(E) common to the runs
++ qT1 lookup per run; Method A: t<sub>L</sub> − t<sub>R</sub> of the corrected channels vs pol3(e<sub>L</sub>/e<sub>R</sub>) + mean phase. Estimators of σ(t<sub>Ave</sub>):</p>
+<ul><li>DUT triangle: σ²<sub>D</sub> = [V(D − r<sub>L</sub>) + V(D − r<sub>R</sub>) − V(r<sub>L</sub> − r<sub>R</sub>)]/2. A positive L–R covariance of the REF is added to σ²<sub>D</sub>.</li>
+<li>REF triangle: σ²<sub>R</sub> = [V(R − x<sub>L</sub>) + V(R − x<sub>R</sub>) − V(x<sub>L</sub> − x<sub>R</sub>)]/2. A positive L–R covariance of the DUT is added to σ²<sub>R</sub>.</li>
+<li>Method A: σ(t<sub>L</sub> − t<sub>R</sub>)/2 of each bar, with the t<sub>Diff</sub> correction. A positive L–R covariance of the bar itself is removed.</li>
+<li>Closure: σ(D − R) against √(σ²<sub>D</sub> + σ²<sub>R</sub>) of each method.</li></ul>
+<h2>Time resolution vs DUT bar, per REF bar</h2>{figs}
+<h2>All pairs (σ<sub>eff</sub>)</h2>{tab}
+<h2>Plots per pair</h2>{details}'''
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--out', default=str(WWW / 'studies_triangulation_mcp'))
@@ -741,6 +809,11 @@ def main():
                     + f'<p>MCP reconstruction plots (<code>mcp_reco.py --source scope</code>): {reco}.</p>')
             pages[f'{short(l)}_v2.html'] = (f'{short(l)}: V<sub>OV</sub> {INFO[l][0]:.2f} V, MCP on the scope', body)
             nav.append((f'{short(l)}_v2.html', f'{short(l)} scope'))
+    for l in NOMCP_GROUPS:
+        if (gdir(l) / 'triangulation_nomcp/summary.csv').is_file():
+            CUR.update(res=RES, suf='_v2')
+            pages[f'{short(l)}_nomcp.html'] = (f'{short(l)}: V<sub>OV</sub> {INFO[l][0]:.2f} V, no MCP (DUT – REF)', nomcp_page(l, out))
+            nav.append((f'{short(l)}_nomcp.html', f'{short(l)} no MCP'))
     if (out / 'tdiff_study_body.html').is_file():   # written by tdiff_study.py
         pages['tdiff_study.html'] = ('Method A above the triangle: tDiff study (G62)', (out / 'tdiff_study_body.html').read_text())
         nav.append(('tdiff_study.html', 'tDiff study'))
